@@ -553,11 +553,15 @@ def run_all_notifications(exe: Path, data_dir: Path) -> None:
             }
         )
     host.pump_until(
-        lambda: host.clipboard and host.clipboard[-1] == "847291",
-        "email OTP clipboard in all_notifications mode",
+        lambda: host.clipboard
+        and host.clipboard[-1] == "847291"
+        and host.latest_bar().get("visible") is True
+        and "847291" in host.latest_bar().get("text", ""),
+        "email OTP clipboard and bar in all_notifications mode",
     )
     assert host.latest_bar()["visible"] is True
     assert "847291" in host.latest_bar()["text"]
+    host.pump_for(0.4)
     logs = host.stderr_text()
     assert "ancs: notification forwarded" in logs, logs
     for forbidden in ("张三", "晚上一起吃饭吗", "847291"):
