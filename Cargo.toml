@@ -1,10 +1,10 @@
 [package]
 name = "nekodrop-ancs-otp"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 license = "GPL-2.0-only"
 publish = false
-description = "Standalone Nekodrop API 3 plugin: iPhone SMS verification codes through ANCS"
+description = "Standalone Nekodrop API 3 plugin: iPhone Notification Sync (OTP capture & notification forwarding via ANCS)"
 
 # Independent project: never part of the main rust/ Cargo workspace.
 [workspace]

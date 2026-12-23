@@ -1,10 +1,10 @@
-# iPhone 验证码自动抓取（ANCS OTP）
+# iPhone通知互联
 
 > **无需在 iPhone 安装常驻 App，零网络权限、纯本地蓝牙读取**——通过 Apple 原生 **ANCS**（Apple Notification Center Service），在 Windows 收到 iPhone 短信或邮箱/应用推送验证码的瞬间自动提取、写入剪贴板，并在主面板状态栏与 **Neko Island 灵动岛**弹出验证码卡片。
 
 - **Plugin ID**: `ancs-otp`
 - **Publisher**: `Futaoj`
-- **Version**: `0.3.0`
+- **Version**: `0.3.1`
 - **Repository**: [Futaoj/nekodrop-plugin-ancs-otp](https://github.com/Futaoj/nekodrop-plugin-ancs-otp)
 - **Requirements**: Windows 10 / 11（带蓝牙）、nekodrop `v3.6.0+`、iPhone（iOS）
 - **Sandbox Permissions**: `bluetooth`, `ancs`, `clipboard`, `notify`, `ui-bar`, `ui-menu`（**无 `lan` / `internet` / 文件读写权限**）
@@ -36,7 +36,7 @@
 
 1. **安装插件**
    - **从自定义商店源安装**：打开 nekodrop → **设置 → 商店 → 添加来源**，填入 `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` 后安装；
-   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.3.0.nekoplugin`，在 **设置 → 商店 → 从文件安装** 选择该文件，确认权限并完成安装。
+   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.3.1.nekoplugin`，在 **设置 → 商店 → 从文件安装** 选择该文件，确认权限并完成安装。
 2. **开启独立 ANCS 授权（必须）**
    - 打开 **设置 → 商店 → 已安装插件**，点开本插件，勾选 **「读取 iPhone 通知（ANCS）」** 并确认授权（插件每次升级版本后都需重新确认一次，这是 nekodrop 的隐私保护机制）。
 
@@ -117,6 +117,9 @@
 
 ## 更新日志
 
+### v0.3.1
+- 插件正式更名为 **「iPhone通知互联」**（英文 `iPhone Notification Sync`），覆盖验证码自动抓取与全通知转发能力。
+
 ### v0.3.0
 - 新增 **「转发模式」** 设置（`forwardMode`），支持在 **「仅转发验证码」** 与 **「转发所有通知」** 之间切换。
 - 「转发所有通知」模式下支持将微信、QQ、邮件、日历、电话等全部 iPhone 新通知实时转发为 Windows 系统通知，包含常见应用友好中文名映射与防丢失短时排队；含验证码的通知仍自动提取复制并弹出灵动岛/状态栏胶囊。
@@ -135,7 +138,7 @@
 
 ## English Quick Guide
 
-1. Install `ancs-otp-0.3.0.nekoplugin` in **nekodrop → Settings → Store** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
+1. Install `ancs-otp-0.3.1.nekoplugin` in **nekodrop → Settings → Store** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
 2. Grant **Read iPhone notifications (ANCS)** under **Settings → Store → Installed**.
 3. Bind your iPhone either by connecting in the plugin sidebar scan list (after Windows Bluetooth pairing) or using **LightBlue** on iOS: connect to your PC, open Service `6E6B6472-616E-6373-6F74-7062696E6401` → Characteristic `6E6B6472-616E-6373-6F74-7062696E6402`, and **Write new value** `01` (Hex).
 4. On iPhone, enable **Settings → Bluetooth → ⓘ → Share System Notifications** and ensure **Settings → Notifications → Show Previews** is not `Never`.
