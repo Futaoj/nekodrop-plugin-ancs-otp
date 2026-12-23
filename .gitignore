@@ -1,0 +1,4 @@
+/target/
+*.nekoplugin
+state.json
+state.json.tmp

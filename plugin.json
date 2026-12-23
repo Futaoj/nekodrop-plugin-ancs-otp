@@ -1,0 +1,115 @@
+{
+  "api": 3,
+  "id": "ancs-otp",
+  "name": {
+    "en": "iPhone SMS Verification Code Capture (ANCS OTP)",
+    "zh": "iPhone 短信验证码自动抓取（ANCS OTP）"
+  },
+  "description": {
+    "en": "Reads new SMS verification codes from a bound iPhone through Apple's ANCS notification service, copies the code, publishes a Neko Island capsule, and optionally sends a Windows notification. Notification text stays in memory only. Requires the separate ANCS grant and iPhone Share System Notifications.",
+    "zh": "通过 Apple ANCS 通知服务读取已绑定 iPhone 的新短信验证码，自动复制验证码，在状态栏/灵动岛发布验证码胶囊，并可按设置发送 Windows 提示通知。通知正文只保存在内存。需要单独开启 ANCS 授权，并在 iPhone 蓝牙详情页打开「共享系统通知」。"
+  },
+  "version": "0.2.0",
+  "minNekodrop": "3.6.0",
+  "kind": "integration",
+  "category": "tool",
+  "entry": {
+    "type": "exe",
+    "program": "nekodrop-ancs-otp.exe",
+    "args": []
+  },
+  "permissions": [
+    "bluetooth",
+    "ancs",
+    "clipboard",
+    "notify",
+    "ui-bar",
+    "ui-menu"
+  ],
+  "firewall": [],
+  "settings": [
+    {
+      "key": "autoCopy",
+      "type": "switch",
+      "label": {
+        "en": "Copy verification codes automatically",
+        "zh": "自动复制验证码"
+      },
+      "hint": {
+        "en": "Write a recognized code to the clipboard. You can still copy the active code from the capsule.",
+        "zh": "识别到验证码后自动写入剪贴板；关闭后仍可在验证码胶囊中手动复制。"
+      },
+      "default": true
+    },
+    {
+      "key": "notifyOnOtp",
+      "type": "switch",
+      "label": {
+        "en": "Send a Windows notification",
+        "zh": "发送 Windows 提示通知"
+      },
+      "hint": {
+        "en": "Can be turned off while keeping the status bar / Neko Island capsule.",
+        "zh": "可单独关闭；关闭后仍保留状态栏/灵动岛验证码胶囊。"
+      },
+      "default": true
+    },
+    {
+      "key": "maskInNotify",
+      "type": "switch",
+      "label": {
+        "en": "Hide digits in this plugin's notifications",
+        "zh": "在本插件通知中隐藏验证码"
+      },
+      "hint": {
+        "en": "Hide digits only in notifications sent by this plugin and show that the code was copied. The host's own clipboard-write toast is not controlled by this option.",
+        "zh": "仅隐藏本插件发送的 Windows 通知正文中的数字，改为提示已复制。宿主自身对剪贴板写入的提示不受此项控制。"
+      },
+      "default": false
+    },
+    {
+      "key": "smsOnly",
+      "type": "switch",
+      "label": {
+        "en": "Only listen to Messages (SMS)",
+        "zh": "仅监听系统短信"
+      },
+      "hint": {
+        "en": "When on, only com.apple.MobileSMS is considered; on iPhone this bundle also carries iMessage, which ANCS cannot distinguish. When off, other apps must contain a stronger verification-code keyword.",
+        "zh": "开启时仅接受 com.apple.MobileSMS（iPhone 的 iMessage 也使用该 Bundle ID，ANCS 无法区分）。关闭后允许其他 App，但必须命中更强的验证码关键词。"
+      },
+      "default": true
+    },
+    {
+      "key": "displaySeconds",
+      "type": "number",
+      "label": {
+        "en": "Verification card display time (seconds)",
+        "zh": "验证码卡片显示秒数"
+      },
+      "hint": {
+        "en": "How long the active code remains visible and available before being cleared from memory.",
+        "zh": "状态栏/灵动岛验证码卡片自动消失的秒数；过期后立即从内存清除。"
+      },
+      "default": 45,
+      "min": 10,
+      "max": 180
+    },
+    {
+      "key": "deviceAddress",
+      "type": "text",
+      "label": {
+        "en": "iPhone Bluetooth address (optional)",
+        "zh": "iPhone 蓝牙地址（可选）"
+      },
+      "hint": {
+        "en": "AA:BB:CC:DD:EE:FF. Leave empty to remember the most recently bound iPhone automatically.",
+        "zh": "格式 AA:BB:CC:DD:EE:FF；留空则自动记住最近成功绑定的 iPhone。"
+      },
+      "default": "",
+      "maxLength": 32
+    }
+  ],
+  "publisher": "Futaoj",
+  "homepage": "https://github.com/Futaoj/nekodrop-plugin-ancs-otp"
+}

@@ -1,0 +1,100 @@
+name: build-and-release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ancs-otp-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  test-and-package:
+    runs-on: windows-2025
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Rust stable
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ancs-otp-standalone
+          cache-bin: 'false'
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Validate API 3 manifest
+        shell: pwsh
+        run: python -X utf8 scripts\validate_manifest.py plugin.json
+      - name: Run unit tests
+        shell: pwsh
+        run: cargo test --locked
+      - name: Build release executable
+        shell: pwsh
+        run: cargo build --release --locked
+      - name: Run fake-host protocol smoke test
+        shell: pwsh
+        run: python -X utf8 scripts\smoke_host.py target\release\nekodrop-ancs-otp.exe
+      - name: Pack .nekoplugin and verify SHA-256
+        id: pack
+        shell: pwsh
+        run: |
+          $manifest = Get-Content -Path 'plugin.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $expectedName = "$($manifest.id)-$($manifest.version).nekoplugin"
+          $stage = Join-Path $env:RUNNER_TEMP 'ancs-otp-package'
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item -Path 'plugin.json', 'target\release\nekodrop-ancs-otp.exe', 'README.md', 'LICENSE' -Destination $stage
+          $out = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+          pwsh -NoProfile -File scripts\pack-plugin.ps1 $stage -Out $out
+          $pkg = Join-Path $out $expectedName
+          if (-not (Test-Path -LiteralPath $pkg)) { throw "missing packed file $expectedName" }
+          $hash = (Get-FileHash -Path $pkg -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sidecar = Join-Path $out "$($manifest.id)-$($manifest.version).sha256"
+          "$hash  $expectedName" | Set-Content -Path $sidecar -Encoding ascii
+          Write-Host "package: $expectedName"
+          Write-Host "sha256:  $hash"
+          "package=$expectedName" >> $env:GITHUB_OUTPUT
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+          "version=$($manifest.version)" >> $env:GITHUB_OUTPUT
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ancs-otp-plugin
+          path: |
+            dist/*.nekoplugin
+            dist/*.sha256
+          if-no-files-found: error
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PKG_NAME: ${{ steps.pack.outputs.package }}
+          PKG_SHA: ${{ steps.pack.outputs.sha256 }}
+        shell: pwsh
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $pkg = "dist/$($env:PKG_NAME)"
+          $sha = "dist/$($env:PKG_NAME -replace '\.nekoplugin$', '.sha256')"
+          $notes = @"
+          ## ancs-otp $tag
+
+          - Plugin ID: ``ancs-otp``
+          - SHA-256: ``$($env:PKG_SHA)``
+          - Supports iPhone SMS & Email/App OTP capture over Apple ANCS (requires nekodrop v3.6.0+ and ANCS grant).
+          "@
+          gh release create $tag $pkg $sha --title "ancs-otp $tag" --notes $notes
