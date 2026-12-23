@@ -258,7 +258,8 @@ def assert_state(data_dir: Path) -> None:
     for forbidden in ("492013", "验证码", "message", "title", "sender"):
         assert forbidden not in serialized
     names = sorted(path.name for path in data_dir.iterdir())
-    assert names == ["state.json"], names
+    assert set(names) <= {"state.json", "settings.json"}, names
+    assert "state.json" in names, names
 
 
 def sleep_pumping(host: FakeHost, seconds: float) -> None:
@@ -276,10 +277,10 @@ def run_ungranted(exe: Path, data_dir: Path) -> None:
     )
     bar = host.latest_bar()
     assert bar["tone"] == "warn", bar
-    assert "设置 → 商店 → 已安装插件" in bar["text"], bar
+    assert "设置 → 插件" in bar["text"], bar
     assert "读取 iPhone 通知（ANCS）" in bar["text"], bar
     page = text(host.latest_page())
-    assert "设置 → 商店 → 已安装插件" in page
+    assert "设置 → 插件" in page
     assert "connect-" not in page
     assert not any(c.get("call", "").startswith(("gatt_", "ble_", "bluetooth_")) for c in host.calls)
 
@@ -483,7 +484,7 @@ def run_all_notifications(exe: Path, data_dir: Path) -> None:
     host.send(
         {
             "do": "config",
-            "values": values(forwardMode="all_notifications", smsOnly=True),
+            "values": {},
             "ancsGranted": True,
         }
     )
@@ -502,7 +503,23 @@ def run_all_notifications(exe: Path, data_dir: Path) -> None:
         lambda: "ANCS 已连接" in host.latest_page().get("message", ""),
         "connected page in all_notifications mode",
     )
-    assert "转发模式 · 转发所有通知" in text(host.latest_page())
+    assert "转发信息模式：仅验证码（开：所有通知）" in text(host.latest_page())
+
+    # Live-toggle forwarding mode switch on the standalone plugin page (no restart!).
+    host.send(
+        {
+            "do": "ui_action",
+            "source": "page",
+            "id": "set_forward_mode",
+            "checked": True,
+        }
+    )
+    host.pump_until(
+        lambda: "转发信息模式：所有通知（关：仅验证码）" in text(host.latest_page()),
+        "live switch to all_notifications mode",
+    )
+    saved_settings = json.loads((data_dir / "settings.json").read_text(encoding="utf-8"))
+    assert saved_settings["forwardMode"] == "all_notifications", saved_settings
 
     # 1. Non-OTP WeChat notification must be forwarded as a Windows notification without touching clipboard or OTP bar.
     uid1 = 0x22334455

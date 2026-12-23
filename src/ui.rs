@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-//! Neko Island bar/menu payloads and the native nekopage/1 sidebar document.
+//! Neko Island bar/menu payloads and the native nekopage/1 standalone page.
 //!
 //! Keeping these builders pure makes the host contract easy to unit-test even
 //! though the BLE transport cannot run without Windows.
@@ -19,9 +19,22 @@ pub const ACTION_FORGET_DEVICE: &str = "forget_device";
 pub const ACTION_SCAN_REFRESH: &str = "scan_refresh";
 pub const ACTION_CONNECT_PREFIX: &str = "connect-";
 
+// Live setting actions handled directly on the plugin's standalone page.
+pub const ACTION_SET_FORWARD_MODE: &str = "set_forward_mode";
+pub const ACTION_SET_SMS_ONLY: &str = "set_sms_only";
+pub const ACTION_SET_AUTO_COPY: &str = "set_auto_copy";
+pub const ACTION_SET_NOTIFY_ON_OTP: &str = "set_notify_on_otp";
+pub const ACTION_SET_MASK_IN_NOTIFY: &str = "set_mask_in_notify";
+pub const ACTION_SET_DISPLAY_PREFIX: &str = "set_display_";
+pub const FIELD_DEVICE_ADDRESS: &str = "device_address";
+pub const ACTION_SAVE_DEVICE_ADDRESS: &str = "save_device_address";
+pub const ACTION_CLEAR_DEVICE_ADDRESS: &str = "clear_device_address";
+
+pub const DISPLAY_PRESETS: [u64; 4] = [30, 45, 90, 180];
+
 pub const BAR_PERMISSION_MISSING: &str =
-    "未开启「读取 iPhone 通知（ANCS）」授权 · 前往「设置 → 商店 → 已安装插件」开启";
-pub const BAR_PAUSED: &str = "自动抓取已暂停 · 在托盘或侧栏页恢复";
+    "未开启「读取 iPhone 通知（ANCS）」授权 · 前往「设置 → 插件」开启";
+pub const BAR_PAUSED: &str = "自动抓取已暂停 · 在托盘或插件页恢复";
 
 #[derive(Debug, Clone, Default)]
 pub struct NearbyView {
@@ -31,11 +44,17 @@ pub struct NearbyView {
     pub address_type: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct PageModel {
     pub ancs_granted: bool,
     pub paused: bool,
     pub forward_all_notifications: bool,
+    pub sms_only: bool,
+    pub auto_copy: bool,
+    pub notify_on_otp: bool,
+    pub mask_in_notify: bool,
+    pub display_seconds: u64,
+    pub manual_address_input: String,
     pub bluetooth_on: bool,
     pub bluetooth_peripheral: Option<bool>,
     pub manual_invalid: bool,
@@ -49,6 +68,35 @@ pub struct PageModel {
     pub saved_address: Option<String>,
     pub saved_alias: Option<String>,
     pub feedback: String,
+}
+
+impl Default for PageModel {
+    fn default() -> Self {
+        Self {
+            ancs_granted: false,
+            paused: false,
+            forward_all_notifications: false,
+            sms_only: true,
+            auto_copy: true,
+            notify_on_otp: true,
+            mask_in_notify: false,
+            display_seconds: 45,
+            manual_address_input: String::new(),
+            bluetooth_on: false,
+            bluetooth_peripheral: None,
+            manual_invalid: false,
+            manual_address: None,
+            connected_alias: None,
+            connected_address: None,
+            connecting: false,
+            waiting_retry_seconds: None,
+            scanning: false,
+            nearby: Vec::new(),
+            saved_address: None,
+            saved_alias: None,
+            feedback: String::new(),
+        }
+    }
 }
 
 pub fn sanitize_text(value: &str, max_chars: usize) -> String {
@@ -97,6 +145,12 @@ pub fn address_from_connect_action(action_id: &str) -> Option<String> {
         &upper[8..10],
         &upper[10..12]
     ))
+}
+
+pub fn display_seconds_from_action(action_id: &str) -> Option<u64> {
+    let raw = action_id.strip_prefix(ACTION_SET_DISPLAY_PREFIX)?;
+    let seconds = raw.parse::<u64>().ok()?;
+    (10..=180).contains(&seconds).then_some(seconds)
 }
 
 /// Builds the OTP capsule exactly as the Neko Island forward contract expects.
@@ -183,39 +237,15 @@ fn page_status(model: &PageModel) -> String {
     "等待 iPhone 连接或选择设备".to_string()
 }
 
-fn page_status_hint(model: &PageModel) -> Option<String> {
-    if !model.ancs_granted {
-        return Some("请先前往「设置 → 商店 → 已安装插件」开启 ANCS 授权。".to_string());
-    }
-    if model.paused {
-        return Some("已暂停提取，可从托盘或本页恢复。".to_string());
-    }
-    if model.connected_address.is_some() {
-        return None;
-    }
-    if model.connecting {
-        return Some("请保持 iPhone 蓝牙开启并靠近电脑。".to_string());
-    }
-    if model.waiting_retry_seconds.is_some() {
-        return Some("连接已断开，倒计时结束后自动重试。".to_string());
-    }
-    if model.manual_address.is_some() || model.saved_address.is_some() {
-        return Some("等待自动重连，也可从下方重新选择设备。".to_string());
-    }
-    None
-}
-
 fn bluetooth_row(model: &PageModel) -> Value {
     if !model.bluetooth_on {
         return json!({
-            "title": "蓝牙未开启",
-            "hint": "请在 Windows 设置中打开蓝牙。"
+            "title": "蓝牙未开启"
         });
     }
     match model.bluetooth_peripheral {
         Some(false) => json!({
-            "title": "蓝牙已开启",
-            "hint": "不支持 BLE 外设角色，请通过扫描连接。"
+            "title": "蓝牙已开启 · 仅支持扫描连接"
         }),
         _ => json!({ "title": "蓝牙已开启" }),
     }
@@ -223,36 +253,12 @@ fn bluetooth_row(model: &PageModel) -> Value {
 
 fn connection_section(model: &PageModel) -> Value {
     let mut rows: Vec<Value> = Vec::new();
-    let mut status_row = json!({"title": page_status(model)});
-    if let Some(hint) = page_status_hint(model) {
-        status_row["hint"] = json!(hint);
-    }
-    rows.push(status_row);
+    rows.push(json!({"title": page_status(model)}));
     rows.push(bluetooth_row(model));
-    rows.push(json!({
-        "title": if model.forward_all_notifications {
-            "转发模式 · 转发所有通知"
-        } else {
-            "转发模式 · 仅转发验证码"
-        }
-    }));
-    if model.manual_invalid {
-        rows.push(json!({
-            "title": "手动地址格式无效",
-            "hint": "deviceAddress 需为 AA:BB:CC:DD:EE:FF"
-        }));
-    }
-    if let Some(address) = &model.manual_address {
-        rows.push(json!({
-            "title": "手动指定的 iPhone",
-            "hint": address
-        }));
-    }
     if let Some(address) = &model.connected_address {
         let name = model.connected_alias.as_deref().unwrap_or("iPhone");
         rows.push(json!({
-            "title": format!("当前连接 · {}", sanitize_text(name, 48)),
-            "hint": format!("ANCS 已就绪 · {}", address)
+            "title": format!("当前连接 · {} ({})", sanitize_text(name, 32), address)
         }));
     }
     rows.push(json!({
@@ -265,32 +271,136 @@ fn connection_section(model: &PageModel) -> Value {
     json!({"title": "连接状态", "rows": rows})
 }
 
-fn steps_section() -> Value {
+fn forwarding_section(model: &PageModel) -> Value {
+    let mode_title = if model.forward_all_notifications {
+        "转发信息模式：所有通知（关：仅验证码）"
+    } else {
+        "转发信息模式：仅验证码（开：所有通知）"
+    };
     json!({
-        "title": "使用步骤",
+        "title": "转发与筛选",
         "rows": [
             {
-                "title": "1. 配对并靠近电脑",
-                "hint": "开启 Windows 与 iPhone 蓝牙，并保持 iPhone 靠近电脑。"
+                "kind": "switch",
+                "id": ACTION_SET_FORWARD_MODE,
+                "title": mode_title,
+                "checked": model.forward_all_notifications
             },
             {
-                "title": "2. 绑定设备",
-                "hint": format!(
-                    "点击下方设备右侧「连接」；或用 LightBlue 连接本机，向服务 {} 的特征 {} 写入任意字节（如 01）。",
-                    BIND_SERVICE_UUID, BIND_CHARACTERISTIC_UUID
-                )
-            },
-            {
-                "title": "3. 开启「共享系统通知」",
-                "hint": "在 iPhone「设置 → 蓝牙 → 电脑右侧 ⓘ」打开「共享系统通知」，并允许显示通知预览。"
+                "kind": "switch",
+                "id": ACTION_SET_SMS_ONLY,
+                "title": "仅监听系统短信",
+                "checked": model.sms_only,
+                "disabled": model.forward_all_notifications
             }
         ]
     })
 }
 
+fn otp_alerts_section(model: &PageModel) -> Value {
+    let preset_buttons: Vec<Value> = DISPLAY_PRESETS
+        .iter()
+        .map(|seconds| {
+            json!({
+                "id": format!("{ACTION_SET_DISPLAY_PREFIX}{seconds}"),
+                "label": format!("{seconds} 秒"),
+                "primary": model.display_seconds == *seconds
+            })
+        })
+        .collect();
+    json!({
+        "title": "验证码与提醒",
+        "rows": [
+            {
+                "kind": "switch",
+                "id": ACTION_SET_AUTO_COPY,
+                "title": "自动复制验证码",
+                "checked": model.auto_copy
+            },
+            {
+                "kind": "switch",
+                "id": ACTION_SET_NOTIFY_ON_OTP,
+                "title": "发送 Windows 提示通知",
+                "checked": model.notify_on_otp
+            },
+            {
+                "kind": "switch",
+                "id": ACTION_SET_MASK_IN_NOTIFY,
+                "title": "在通知中隐藏验证码",
+                "checked": model.mask_in_notify
+            },
+            {
+                "title": format!("验证码卡片显示时长 · {} 秒", model.display_seconds)
+            },
+            {
+                "kind": "tabs",
+                "buttons": preset_buttons
+            }
+        ]
+    })
+}
+
+fn device_management_section(model: &PageModel) -> Value {
+    let mut rows: Vec<Value> = Vec::new();
+    if let Some(address) = &model.saved_address {
+        let name = model
+            .saved_alias
+            .as_deref()
+            .filter(|alias| !alias.trim().is_empty())
+            .unwrap_or("已记住的 iPhone");
+        rows.push(json!({
+            "title": format!("已记住 · {} ({})", sanitize_text(name, 32), address),
+            "buttons": [{
+                "id": ACTION_FORGET_DEVICE,
+                "label": "解绑当前 iPhone",
+                "disabled": model.connecting
+            }]
+        }));
+    } else {
+        rows.push(json!({
+            "title": "尚未记住 iPhone"
+        }));
+    }
+
+    rows.push(json!({
+        "kind": "input",
+        "id": FIELD_DEVICE_ADDRESS,
+        "title": "手动指定 iPhone 蓝牙地址",
+        "value": sanitize_text(&model.manual_address_input, 32)
+    }));
+
+    let address_action_title = if model.manual_invalid {
+        "蓝牙地址格式无效（需 AA:BB:CC:DD:EE:FF）"
+    } else if let Some(address) = &model.manual_address {
+        // Show active pinned MAC right beside save/clear controls.
+        return {
+            rows.push(json!({
+                "title": format!("当前指定 · {address}"),
+                "buttons": [
+                    {"id": ACTION_SAVE_DEVICE_ADDRESS, "label": "保存地址", "primary": true},
+                    {"id": ACTION_CLEAR_DEVICE_ADDRESS, "label": "清除地址"}
+                ]
+            }));
+            json!({"title": "设备管理", "rows": rows})
+        };
+    } else {
+        "保存手动蓝牙地址"
+    };
+
+    rows.push(json!({
+        "title": address_action_title,
+        "buttons": [
+            {"id": ACTION_SAVE_DEVICE_ADDRESS, "label": "保存地址", "primary": true},
+            {"id": ACTION_CLEAR_DEVICE_ADDRESS, "label": "清除地址"}
+        ]
+    }));
+
+    json!({"title": "设备管理", "rows": rows})
+}
+
 fn nearby_section(model: &PageModel) -> Value {
     let mut rows: Vec<Value> = Vec::new();
-    let mut header = json!({
+    rows.push(json!({
         "title": if model.scanning { "正在扫描附近的 Apple BLE 设备…" } else { "附近设备扫描已停止" },
         "buttons": [{
             "id": ACTION_SCAN_REFRESH,
@@ -298,11 +408,7 @@ fn nearby_section(model: &PageModel) -> Value {
             "primary": !model.scanning,
             "disabled": model.connecting || model.paused
         }]
-    });
-    if model.scanning {
-        header["hint"] = json!("保持 iPhone 亮屏并靠近电脑，点击右侧「连接」");
-    }
-    rows.push(header);
+    }));
     if model.nearby.is_empty() {
         rows.push(json!({
             "title": if model.scanning { "暂未发现 Apple 设备" } else { "暂无扫描结果" }
@@ -312,12 +418,11 @@ fn nearby_section(model: &PageModel) -> Value {
             let name = if device.name.trim().is_empty() {
                 "Apple BLE 设备".to_string()
             } else {
-                sanitize_text(&device.name, 60)
+                sanitize_text(&device.name, 48)
             };
             let button_id = connect_action_id(&device.address);
             rows.push(json!({
-                "title": format!("{} · {} dBm", name, device.rssi),
-                "hint": format!("{} · {}", device.address, device.address_type),
+                "title": format!("{} · {} · {} dBm", name, device.address, device.rssi),
                 "buttons": [{
                     "id": button_id,
                     "label": "连接",
@@ -330,48 +435,43 @@ fn nearby_section(model: &PageModel) -> Value {
     json!({"title": "附近的 Apple BLE 设备", "rows": rows})
 }
 
-fn saved_section(model: &PageModel) -> Value {
-    let mut rows: Vec<Value> = Vec::new();
-    if let Some(address) = &model.saved_address {
-        let name = model
-            .saved_alias
-            .as_deref()
-            .filter(|alias| !alias.trim().is_empty())
-            .unwrap_or("已记住的 iPhone");
-        rows.push(json!({
-            "title": sanitize_text(name, 60),
-            "hint": address,
-            "buttons": [{
-                "id": ACTION_FORGET_DEVICE,
-                "label": "解绑当前 iPhone",
-                "disabled": model.connecting
-            }]
-        }));
-    } else {
-        rows.push(json!({
-            "title": "尚未记住 iPhone"
-        }));
-    }
-    json!({"title": "已记住的 iPhone", "rows": rows})
+fn steps_section() -> Value {
+    json!({
+        "title": "首次连接步骤",
+        "rows": [
+            {
+                "title": "1. 开启电脑与 iPhone 蓝牙并靠近"
+            },
+            {
+                "title": format!("2. 点上方设备「连接」或用 LightBlue 向 {} 写入 01", BIND_CHARACTERISTIC_UUID)
+            },
+            {
+                "title": "3. 在 iPhone 蓝牙详情页开启「共享系统通知」并允许显示预览"
+            }
+        ]
+    })
 }
 
 pub fn page_payload(model: &PageModel) -> Value {
     let mut sections: Vec<Value> = Vec::new();
     if model.ancs_granted {
         sections.push(connection_section(model));
-        sections.push(steps_section());
+        sections.push(forwarding_section(model));
+        sections.push(otp_alerts_section(model));
+        sections.push(device_management_section(model));
         sections.push(nearby_section(model));
-        sections.push(saved_section(model));
+        sections.push(steps_section());
     } else {
         sections.push(json!({
             "title": "需要 ANCS 授权",
             "rows": [
                 {
-                    "title": "读取 iPhone 通知（ANCS）尚未授权",
-                    "hint": "请前往「设置 → 商店 → 已安装插件」，开启本插件的「读取 iPhone 通知（ANCS）」授权。"
+                    "title": "请前往「设置 → 插件」开启「读取 iPhone 通知（ANCS）」授权"
                 }
             ]
         }));
+        sections.push(forwarding_section(model));
+        sections.push(otp_alerts_section(model));
         sections.push(steps_section());
     }
 
@@ -405,6 +505,7 @@ mod tests {
         let sections = doc["sections"].as_array().unwrap();
         assert!((1..=24).contains(&sections.len()));
         let mut controls = HashSet::new();
+        let mut fields = HashSet::new();
         let mut rows = 0usize;
         for section in sections {
             assert!(section["title"].as_str().unwrap_or("").len() <= 160);
@@ -412,9 +513,32 @@ mod tests {
                 rows += 1;
                 let title = row["title"].as_str().unwrap_or("");
                 let hint = row["hint"].as_str().unwrap_or("");
-                assert!(title.chars().count() <= 120);
-                assert!(hint.len() <= 1024);
+                assert!(title.chars().count() <= 120, "title too long: {title}");
+                assert!(hint.is_empty(), "unexpected 2nd-line hint: {hint}");
+                let kind = row["kind"].as_str().unwrap_or("");
                 let buttons = row["buttons"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+                match kind {
+                    "input" => {
+                        let id = row["id"].as_str().unwrap_or("");
+                        assert!(key(id), "bad input id {id:?}");
+                        assert!(fields.insert(id.to_string()), "duplicate field {id}");
+                        assert!(row["value"].as_str().unwrap_or("").chars().count() <= 200);
+                        assert!(buttons.is_empty());
+                    }
+                    "checkbox" | "switch" => {
+                        let id = row["id"].as_str().unwrap_or("");
+                        assert!(key(id), "bad switch id {id:?}");
+                        assert!(controls.insert(id.to_string()), "duplicate control {id}");
+                        assert!(buttons.is_empty());
+                    }
+                    "tabs" | "grid" => {
+                        assert!(buttons.len() <= 12);
+                    }
+                    "" | "row" | "metric" => {
+                        assert!(buttons.len() <= 2);
+                    }
+                    other => panic!("unsupported widget kind {other:?}"),
+                }
                 for button in buttons {
                     let id = button["id"].as_str().unwrap_or("");
                     assert!(key(id), "bad control id {id:?}");
@@ -490,10 +614,7 @@ mod tests {
     fn permission_and_paused_bars_warn() {
         let permission = permission_bar_payload();
         assert_eq!(permission["tone"], "warn");
-        assert!(permission["text"]
-            .as_str()
-            .unwrap()
-            .contains("设置 → 商店 → 已安装插件"));
+        assert!(permission["text"].as_str().unwrap().contains("设置 → 插件"));
         assert!(permission["text"]
             .as_str()
             .unwrap()
@@ -519,35 +640,55 @@ mod tests {
     }
 
     #[test]
-    fn granted_page_matches_the_host_schema_and_includes_controls() {
+    fn granted_page_has_grouped_settings_with_slider_and_no_hints() {
         let page = page_payload(&granted_model());
         validate_page_like_host(&page);
+        let sections = page["sections"].as_array().unwrap();
+        let titles: Vec<&str> = sections
+            .iter()
+            .map(|s| s["title"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                "连接状态",
+                "转发与筛选",
+                "验证码与提醒",
+                "设备管理",
+                "附近的 Apple BLE 设备",
+                "首次连接步骤",
+            ]
+        );
         let text = page.to_string();
-        assert!(!text.contains("读取 iPhone 通知（ANCS）"));
-        assert!(text.contains("附近的 Apple BLE 设备"));
-        assert!(text.contains("共享系统通知"));
-        assert!(text.contains("测试验证码"));
-        assert!(text.contains("解绑当前 iPhone"));
+        assert!(text.contains("转发信息模式：仅验证码（开：所有通知）"));
+        assert!(text.contains("仅监听系统短信"));
+        assert!(text.contains("自动复制验证码"));
+        assert!(text.contains("发送 Windows 提示通知"));
+        assert!(text.contains("在通知中隐藏验证码"));
+        assert!(text.contains("验证码卡片显示时长 · 45 秒"));
         assert!(text.contains("connect-aabbccddeeff"));
-        assert!(text.contains("重新连接"));
-        assert!(text.contains("暂停抓取"));
-        assert!(text.contains("转发模式 · 仅转发验证码"));
-        assert!(text.contains("AA:BB:CC:DD:EE:FF"));
+        assert!(text.contains("测试验证码"));
     }
 
     #[test]
-    fn page_reflects_all_notifications_forward_mode() {
+    fn page_reflects_all_notifications_forward_mode_and_disables_sms_only() {
         let mut model = granted_model();
         model.forward_all_notifications = true;
         let page = page_payload(&model);
         validate_page_like_host(&page);
-        let text = page.to_string();
-        assert!(text.contains("转发模式 · 转发所有通知"));
-        assert!(!text.contains("转发模式 · 仅转发验证码"));
+        let forward_rows = page["sections"][1]["rows"].as_array().unwrap();
+        assert_eq!(forward_rows[0]["kind"], "switch");
+        assert_eq!(forward_rows[0]["checked"], true);
+        assert_eq!(
+            forward_rows[0]["title"],
+            "转发信息模式：所有通知（关：仅验证码）"
+        );
+        assert_eq!(forward_rows[1]["id"], ACTION_SET_SMS_ONLY);
+        assert_eq!(forward_rows[1]["disabled"], true);
     }
 
     #[test]
-    fn ungranted_page_explains_exact_settings_path_and_does_not_list_devices() {
+    fn ungranted_page_explains_settings_path_and_does_not_list_devices() {
         let page = page_payload(&PageModel {
             ancs_granted: false,
             feedback: "等待授权".into(),
@@ -555,7 +696,7 @@ mod tests {
         });
         validate_page_like_host(&page);
         let text = page.to_string();
-        assert!(text.contains("设置 → 商店 → 已安装插件"));
+        assert!(text.contains("设置 → 插件"));
         assert!(text.contains("读取 iPhone 通知（ANCS）"));
         assert!(!text.contains("附近的 Apple BLE 设备"));
         assert!(!text.contains("connect-"));
@@ -578,7 +719,7 @@ mod tests {
         model.nearby[0].name = "非常非常非常非常非常非常非常非常非常非常长的设备名称".into();
         let page = page_payload(&model);
         validate_page_like_host(&page);
-        let rows = page["sections"][2]["rows"].as_array().unwrap();
+        let rows = page["sections"][4]["rows"].as_array().unwrap();
         let connect_buttons = rows
             .iter()
             .filter_map(|row| row["buttons"].as_array())
@@ -589,22 +730,7 @@ mod tests {
     }
 
     #[test]
-    fn paused_connecting_and_retry_statuses_are_visible() {
-        let mut model = granted_model();
-        model.paused = true;
-        assert!(page_payload(&model).to_string().contains("自动抓取已暂停"));
-        model.paused = false;
-        model.connecting = true;
-        assert!(page_payload(&model).to_string().contains("正在连接 iPhone"));
-        model.connecting = false;
-        model.connected_address = None;
-        model.waiting_retry_seconds = Some(5);
-        let page = page_payload(&model);
-        assert!(page.to_string().contains("等待重连（5 秒）"));
-    }
-
-    #[test]
-    fn connect_action_ids_round_trip() {
+    fn connect_and_display_action_ids_round_trip() {
         let id = connect_action_id("AA:BB:CC:DD:EE:FF");
         assert_eq!(id, "connect-aabbccddeeff");
         assert_eq!(
@@ -612,6 +738,9 @@ mod tests {
             Some("AA:BB:CC:DD:EE:FF")
         );
         assert_eq!(address_from_connect_action("connect-nope"), None);
-        assert_eq!(address_from_connect_action("reconnect"), None);
+        assert_eq!(display_seconds_from_action("set_display_30"), Some(30));
+        assert_eq!(display_seconds_from_action("set_display_180"), Some(180));
+        assert_eq!(display_seconds_from_action("set_display_5"), None);
+        assert_eq!(display_seconds_from_action("set_display_999"), None);
     }
 }

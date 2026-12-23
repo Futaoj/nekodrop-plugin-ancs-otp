@@ -36,6 +36,8 @@ const MAX_QUEUED_NOTIFICATIONS: usize = 8;
 const MAX_NEARBY_DEVICES: usize = 256;
 const STATE_FILE: &str = "state.json";
 const STATE_TMP_FILE: &str = "state.json.tmp";
+const SETTINGS_FILE: &str = "settings.json";
+const SETTINGS_TMP_FILE: &str = "settings.json.tmp";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ForwardMode {
@@ -48,6 +50,13 @@ impl ForwardMode {
         match value.map(str::trim) {
             Some("all_notifications") => Self::AllNotifications,
             _ => Self::OtpOnly,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::OtpOnly => "otp_only",
+            Self::AllNotifications => "all_notifications",
         }
     }
 }
@@ -114,6 +123,41 @@ impl Settings {
                 .to_string(),
         }
     }
+
+    /// The only preference fields ever written to settings.json. No message,
+    /// title, sender, or OTP code may exist in this object.
+    fn to_json_value(&self) -> Value {
+        json!({
+            "forwardMode": self.forward_mode.as_str(),
+            "autoCopy": self.auto_copy,
+            "notifyOnOtp": self.notify_on_otp,
+            "maskInNotify": self.mask_in_notify,
+            "smsOnly": self.sms_only,
+            "displaySeconds": self.display_seconds,
+            "deviceAddress": ui::sanitize_text(&self.device_address, 32),
+        })
+    }
+}
+
+fn load_stored_settings(data_folder: Option<&Path>) -> Option<Settings> {
+    let folder = data_folder?;
+    let text = fs::read_to_string(folder.join(SETTINGS_FILE)).ok()?;
+    let value = serde_json::from_str::<Value>(&text).ok()?;
+    value.is_object().then(|| Settings::from_values(&value))
+}
+
+fn write_stored_settings(folder: &Path, settings: &Settings) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    let path = folder.join(SETTINGS_FILE);
+    let bytes = serde_json::to_vec(&settings.to_json_value())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    let temporary = folder.join(SETTINGS_TMP_FILE);
+    fs::write(&temporary, &bytes)?;
+    if fs::rename(&temporary, &path).is_ok() {
+        return Ok(());
+    }
+    let _ = fs::remove_file(&temporary);
+    fs::write(path, bytes)
 }
 
 /// The only fields ever written to state.json. No message, title, code or
@@ -636,26 +680,15 @@ impl Engine {
             self.log("ancs: duplicate config ignored");
             return;
         }
-        self.settings = Settings::from_values(&message["values"]);
+        self.settings = load_stored_settings(self.data_folder.as_deref())
+            .unwrap_or_else(|| Settings::from_values(&message["values"]));
         self.ancs_granted = message
             .get("ancsGranted")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         self.configured = true;
 
-        let raw_address = self.settings.device_address.trim().to_string();
-        if !raw_address.is_empty() {
-            match normalize_mac(&raw_address) {
-                Some(address) => {
-                    self.config_device_address = Some(address);
-                    self.config_device_invalid = false;
-                }
-                None => {
-                    self.config_device_invalid = true;
-                    self.config_device_address = None;
-                }
-            }
-        }
+        self.sync_manual_device_address();
 
         self.log(&format!("ancs: configured (granted={})", self.ancs_granted));
 
@@ -1554,11 +1587,180 @@ impl Engine {
             ui::ACTION_SCAN_REFRESH => self.restart_scan(),
             ui::ACTION_FORGET_DEVICE => self.forget_device(),
             ui::ACTION_TEST_OTP => self.test_otp(),
+            ui::ACTION_SET_FORWARD_MODE => self.set_forward_mode(message.get("checked").and_then(Value::as_bool)),
+            ui::ACTION_SET_SMS_ONLY => self.set_sms_only(message.get("checked").and_then(Value::as_bool)),
+            ui::ACTION_SET_AUTO_COPY => self.set_auto_copy(message.get("checked").and_then(Value::as_bool)),
+            ui::ACTION_SET_NOTIFY_ON_OTP => self.set_notify_on_otp(message.get("checked").and_then(Value::as_bool)),
+            ui::ACTION_SET_MASK_IN_NOTIFY => self.set_mask_in_notify(message.get("checked").and_then(Value::as_bool)),
+            ui::ACTION_SAVE_DEVICE_ADDRESS => self.save_manual_device_address(message),
+            ui::ACTION_CLEAR_DEVICE_ADDRESS => self.clear_manual_device_address(),
+            other if other.starts_with(ui::ACTION_SET_DISPLAY_PREFIX) => {
+                self.set_display_seconds_from_action(other)
+            }
             other if other.starts_with(ui::ACTION_CONNECT_PREFIX) => {
                 self.connect_from_action(other)
             }
             _ => self.log("ancs: unknown ui action ignored"),
         }
+    }
+
+    fn sync_manual_device_address(&mut self) {
+        let raw_address = self.settings.device_address.trim().to_string();
+        if raw_address.is_empty() {
+            self.config_device_address = None;
+            self.config_device_invalid = false;
+            return;
+        }
+        match normalize_mac(&raw_address) {
+            Some(address) => {
+                self.config_device_address = Some(address);
+                self.config_device_invalid = false;
+            }
+            None => {
+                self.config_device_invalid = true;
+                self.config_device_address = None;
+            }
+        }
+    }
+
+    fn persist_settings(&self) {
+        let Some(folder) = self.data_folder.as_deref() else {
+            return;
+        };
+        match write_stored_settings(folder, &self.settings) {
+            Ok(()) => self.log("ancs: settings saved"),
+            Err(_) => self.log("ancs: settings save failed"),
+        }
+    }
+
+    fn set_forward_mode(&mut self, checked: Option<bool>) {
+        let all = checked.unwrap_or(self.settings.forward_mode != ForwardMode::AllNotifications);
+        self.settings.forward_mode = if all {
+            ForwardMode::AllNotifications
+        } else {
+            ForwardMode::OtpOnly
+        };
+        self.persist_settings();
+        self.feedback = if all {
+            "已切换为：转发所有通知".to_string()
+        } else {
+            "已切换为：仅转发验证码".to_string()
+        };
+        self.log(if all {
+            "ancs: forward mode set to all_notifications"
+        } else {
+            "ancs: forward mode set to otp_only"
+        });
+        self.refresh_page(true);
+    }
+
+    fn set_sms_only(&mut self, checked: Option<bool>) {
+        let next = checked.unwrap_or(!self.settings.sms_only);
+        self.settings.sms_only = next;
+        self.persist_settings();
+        self.feedback = if next {
+            "已开启：仅监听系统短信".to_string()
+        } else {
+            "已关闭：允许监听邮箱及其他应用验证码".to_string()
+        };
+        self.refresh_page(true);
+    }
+
+    fn set_auto_copy(&mut self, checked: Option<bool>) {
+        let next = checked.unwrap_or(!self.settings.auto_copy);
+        self.settings.auto_copy = next;
+        self.persist_settings();
+        self.feedback = if next {
+            "已开启：自动复制验证码".to_string()
+        } else {
+            "已关闭：自动复制验证码".to_string()
+        };
+        self.refresh_page(true);
+    }
+
+    fn set_notify_on_otp(&mut self, checked: Option<bool>) {
+        let next = checked.unwrap_or(!self.settings.notify_on_otp);
+        self.settings.notify_on_otp = next;
+        self.persist_settings();
+        self.feedback = if next {
+            "已开启：发送 Windows 提示通知".to_string()
+        } else {
+            "已关闭：发送 Windows 提示通知".to_string()
+        };
+        self.refresh_page(true);
+    }
+
+    fn set_mask_in_notify(&mut self, checked: Option<bool>) {
+        let next = checked.unwrap_or(!self.settings.mask_in_notify);
+        self.settings.mask_in_notify = next;
+        self.persist_settings();
+        self.feedback = if next {
+            "已开启：在通知中隐藏验证码".to_string()
+        } else {
+            "已关闭：在通知中隐藏验证码".to_string()
+        };
+        self.refresh_page(true);
+    }
+
+    fn set_display_seconds_from_action(&mut self, action: &str) {
+        let Some(seconds) = ui::display_seconds_from_action(action) else {
+            return;
+        };
+        self.settings.display_seconds = seconds;
+        self.persist_settings();
+        self.feedback = format!("验证码卡片显示时长已设为 {seconds} 秒");
+        self.refresh_page(true);
+    }
+
+    fn save_manual_device_address(&mut self, message: &Value) {
+        let raw = message
+            .get("values")
+            .and_then(|v| v.get(ui::FIELD_DEVICE_ADDRESS))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if raw.is_empty() {
+            self.clear_manual_device_address();
+            return;
+        }
+        let Some(normalized) = normalize_mac(&raw) else {
+            self.settings.device_address = raw;
+            self.config_device_invalid = true;
+            self.config_device_address = None;
+            self.feedback = "蓝牙地址格式无效，请使用 AA:BB:CC:DD:EE:FF".to_string();
+            self.refresh_page(true);
+            return;
+        };
+        self.settings.device_address = normalized.clone();
+        self.ignore_config_address = false;
+        self.sync_manual_device_address();
+        self.persist_settings();
+        self.feedback = format!("已保存蓝牙地址 {normalized}");
+        if self.ancs_granted && !self.paused {
+            self.target = Some(BleTarget {
+                address: normalized,
+                address_type: None,
+                alias: None,
+            });
+            self.retry_backoff = 0;
+            self.address_type_attempt = 0;
+            self.retry_at = None;
+            if let Some(target) = self.target.clone() {
+                self.connect_to_target(target);
+                return;
+            }
+        }
+        self.refresh_page(true);
+    }
+
+    fn clear_manual_device_address(&mut self) {
+        self.settings.device_address.clear();
+        self.ignore_config_address = false;
+        self.sync_manual_device_address();
+        self.persist_settings();
+        self.feedback = "已清除手动指定的蓝牙地址".to_string();
+        self.refresh_page(true);
     }
 
     fn expire_active_if_due(&mut self) -> bool {
@@ -1849,6 +2051,12 @@ impl Engine {
             ancs_granted: self.ancs_granted,
             paused: self.paused,
             forward_all_notifications: self.settings.forward_mode == ForwardMode::AllNotifications,
+            sms_only: self.settings.sms_only,
+            auto_copy: self.settings.auto_copy,
+            notify_on_otp: self.settings.notify_on_otp,
+            mask_in_notify: self.settings.mask_in_notify,
+            display_seconds: self.settings.display_seconds,
+            manual_address_input: self.settings.device_address.clone(),
             bluetooth_on: self.bluetooth_on,
             bluetooth_peripheral: self.bluetooth_peripheral,
             manual_invalid: self.config_device_invalid,
@@ -2246,6 +2454,40 @@ mod tests {
         assert!(metadata.len() < 512);
         remove_stored_device(&temp);
         assert!(!temp.join(STATE_FILE).exists());
+        let _ = fs::remove_dir_all(&temp);
+    }
+
+    #[test]
+    fn settings_persistence_round_trips_without_private_fields() {
+        let temp = std::env::temp_dir().join(format!(
+            "nekodrop-ancs-otp-settings-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&temp);
+        fs::create_dir_all(&temp).unwrap();
+        let settings = Settings {
+            forward_mode: ForwardMode::AllNotifications,
+            auto_copy: false,
+            notify_on_otp: true,
+            mask_in_notify: true,
+            sms_only: false,
+            display_seconds: 90,
+            device_address: "AA:BB:CC:DD:EE:FF".into(),
+        };
+        write_stored_settings(&temp, &settings).unwrap();
+        let raw = fs::read_to_string(temp.join(SETTINGS_FILE)).unwrap();
+        assert!(raw.contains("all_notifications"));
+        for forbidden in ["492013", "验证码", "message", "title", "sender"] {
+            assert!(!raw.contains(forbidden));
+        }
+        let loaded = load_stored_settings(Some(&temp)).unwrap();
+        assert_eq!(loaded.forward_mode, ForwardMode::AllNotifications);
+        assert!(!loaded.auto_copy);
+        assert!(loaded.notify_on_otp);
+        assert!(loaded.mask_in_notify);
+        assert!(!loaded.sms_only);
+        assert_eq!(loaded.display_seconds, 90);
+        assert_eq!(loaded.device_address, "AA:BB:CC:DD:EE:FF");
         let _ = fs::remove_dir_all(&temp);
     }
 

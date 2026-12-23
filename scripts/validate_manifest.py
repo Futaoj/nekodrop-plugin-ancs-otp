@@ -27,15 +27,6 @@ ALLOWED_PERMISSIONS = {
 EXPECTED_PERMISSIONS = [
     "bluetooth", "ancs", "clipboard", "notify", "ui-bar", "ui-menu",
 ]
-REQUIRED_SETTINGS = {
-    "forwardMode": ("choice", "otp_only"),
-    "autoCopy": ("switch", True),
-    "notifyOnOtp": ("switch", True),
-    "maskInNotify": ("switch", False),
-    "smsOnly": ("switch", True),
-    "displaySeconds": ("number", 45),
-    "deviceAddress": ("text", ""),
-}
 
 
 def check(condition: bool, message: str) -> None:
@@ -112,80 +103,12 @@ def validate(path: Path) -> None:
     check("capabilities" not in manifest, "capabilities should not be declared for this plugin")
 
     settings = manifest.get("settings")
-    check(isinstance(settings, list) and len(settings) <= 20, "at most 20 settings")
-    seen_keys: set[str] = set()
-    found: dict[str, dict] = {}
-    for setting in settings:
-        check(isinstance(setting, dict), "each setting must be an object")
-        key = setting.get("key")
-        check(isinstance(key, str) and KEY_RE.fullmatch(key) is not None, f"bad setting key {key!r}")
-        check(key not in seen_keys, f"duplicate setting {key}")
-        seen_keys.add(key)
-        kind = setting.get("type")
-        check(kind in {"switch", "text", "number", "choice", "folder", "secret"},
-              f"setting {key}: unknown type")
-        texts(setting.get("label"), f"settings.{key}.label")
-        if "hint" in setting:
-            texts(setting.get("hint"), f"settings.{key}.hint", required=False)
-        max_length = setting.get("maxLength", 200)
-        check(isinstance(max_length, int) and not isinstance(max_length, bool) and 1 <= max_length <= 2000,
-              f"setting {key}: bad maxLength")
-        if kind == "number":
-            low = setting.get("min", 0)
-            high = setting.get("max")
-            for bound in (low, high):
-                check(bound is None or (isinstance(bound, (int, float)) and not isinstance(bound, bool)
-                                        and math.isfinite(bound)), f"setting {key}: bad bound")
-            default = setting.get("default")
-            check(isinstance(default, (int, float)) and not isinstance(default, bool)
-                  and math.isfinite(default), f"setting {key}: numeric default required")
-            check(default >= low and (high is None or default <= high),
-                  f"setting {key}: default outside range")
-        elif kind == "switch":
-            check(isinstance(setting.get("default"), bool), f"setting {key}: switch default must be bool")
-        elif kind == "choice":
-            options = setting.get("options")
-            check(isinstance(options, list) and 1 <= len(options) <= 20,
-                  f"setting {key}: choice needs 1-20 options")
-            values: set[str] = set()
-            for option in options:
-                check(isinstance(option, dict), f"setting {key}: option must be an object")
-                val = option.get("value")
-                check(isinstance(val, str) and 1 <= len(val) <= 64 and val not in values,
-                      f"setting {key}: bad option value {val!r}")
-                values.add(val)
-                opt_labels = texts(option.get("label"), f"settings.{key}.options.{val}.label")
-                for language in ("en", "zh"):
-                    check(language in opt_labels, f"settings.{key}.options.{val}.label.{language} is required")
-            default = setting.get("default")
-            check(isinstance(default, str) and default in values,
-                  f"setting {key}: choice default {default!r} must match an option value")
-        elif kind in {"text", "secret", "folder"}:
-            default = setting.get("default", "")
-            check(isinstance(default, str) and len(default) <= max_length,
-                  f"setting {key}: default must fit maxLength")
-        found[key] = setting
-
-    check(set(found) == set(REQUIRED_SETTINGS), f"settings keys must be exactly {list(REQUIRED_SETTINGS)}")
-    for key, (kind, default) in REQUIRED_SETTINGS.items():
-        setting = found[key]
-        check(setting.get("type") == kind, f"setting {key}: type must be {kind}")
-        check(setting.get("default") == default
-              and type(setting.get("default")) is type(default),
-              f"setting {key}: default must be {default!r}")
-        if key == "forwardMode":
-            option_values = [opt["value"] for opt in setting.get("options", [])]
-            check(option_values == ["otp_only", "all_notifications"],
-                  "forwardMode options must be ['otp_only', 'all_notifications']")
-        if key == "displaySeconds":
-            check(setting.get("min") == 10 and setting.get("max") == 180,
-                  "displaySeconds range must be 10-180")
-        if key == "deviceAddress":
-            check(setting.get("maxLength") == 32, "deviceAddress maxLength must be 32")
+    check(isinstance(settings, list) and len(settings) == 0,
+          "settings in plugin.json must be [] (all settings live in the standalone plugin page)")
 
     print(
         f"manifest OK: {plugin_id} v{version}; api=3; permissions={permissions}; "
-        f"settings={list(found)}"
+        f"settings=[]"
     )
 
 
