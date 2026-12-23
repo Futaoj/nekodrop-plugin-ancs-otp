@@ -4,7 +4,7 @@
 
 - **Plugin ID**: `ancs-otp`
 - **Publisher**: `Futaoj`
-- **Version**: `0.4.0`
+- **Version**: `0.4.1`
 - **Repository**: [Futaoj/nekodrop-plugin-ancs-otp](https://github.com/Futaoj/nekodrop-plugin-ancs-otp)
 - **Requirements**: Windows 10 / 11（带蓝牙）、nekodrop `v3.6.0+`、iPhone（iOS）
 - **Sandbox Permissions**: `bluetooth`, `ancs`, `clipboard`, `notify`, `ui-bar`, `ui-menu`（**无 `lan` / `internet` / 文件读写权限**）
@@ -36,7 +36,7 @@
 
 1. **安装插件**
    - **从自定义商店源安装**：打开 nekodrop → **设置 → 商店 → 添加来源**，填入 `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` 后安装；
-   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.4.0.nekoplugin`，在 **设置 → 插件 → 从文件安装** 选择该文件，确认权限并完成安装。
+   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.4.1.nekoplugin`，在 **设置 → 插件 → 从文件安装** 选择该文件，确认权限并完成安装。
 2. **开启独立 ANCS 授权（必须）**
    - 打开 **设置 → 插件**，找到 **iPhone通知互联**，开启 **「读取 iPhone 通知（ANCS）」** 并确认授权（插件每次升级版本后都需重新确认一次，这是 nekodrop 的隐私保护机制）。
 
@@ -83,10 +83,10 @@
 
 - **连接状态**：查看连接与蓝牙状态、快捷重连或暂停抓取。
 - **转发与筛选**：
-  - **转发信息模式（滑块）**：在 **仅验证码** 与 **所有通知** 之间一键切换。
-  - **仅监听系统短信（滑块）**：「仅验证码」模式下关闭后可同时抓取邮箱及其他 App 验证码。
+  - **转发信息模式**：分段切换 **仅验证码 / 全部通知**。
+  - **仅监听系统短信**：「仅验证码」模式下关闭后可同时抓取邮箱及其他 App 验证码。
 - **验证码与提醒**：
-  - **自动复制验证码**、**发送 Windows 提示通知**、**在通知中隐藏验证码**、**验证码卡片显示时长**（`30 / 45 / 90 / 180 秒`）。
+  - **自动复制验证码**、**发送 Windows 提示通知**、**在通知中隐藏验证码**、**验证码卡片显示时长**（支持自定义填写 `1~60 秒`）。
 - **设备管理 & 附近的 Apple BLE 设备**：解绑已记住的 iPhone、手动指定蓝牙地址或扫描连接附近设备。
 
 > 所有偏好设置保存在插件数据目录的 `settings.json` 中，绝不存储任何短信、通知正文或验证码内容。
@@ -107,6 +107,10 @@
 ---
 
 ## 更新日志
+
+### v0.4.1
+- 优化独立设置页视觉：移除整行勾选底色，去除括弧附加描述，将 **转发信息模式** 改为同行双段切换（左 `仅验证码` / 右 `全部通知`）。
+- **验证码卡片显示时长** 改为自定义输入，支持填写 `1~60 秒`。
 
 ### v0.4.0
 - 将全部设置项迁出「设置 → 插件」列表页，统一收拢到插件独立的 **「iPhone通知互联」** 页面中，修改即时生效并持久化到本地 `settings.json`（无需重启或断开蓝牙）。
@@ -134,7 +138,7 @@
 
 ## English Quick Guide
 
-1. Install `ancs-otp-0.4.0.nekoplugin` in **nekodrop → Settings → Plugins** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
+1. Install `ancs-otp-0.4.1.nekoplugin` in **nekodrop → Settings → Plugins** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
 2. Grant **Read iPhone notifications (ANCS)** under **Settings → Plugins**.
 3. Open the standalone **iPhone Notification Sync** sidebar page to bind your iPhone and configure all grouped settings live (toggle **Forwarding mode** between OTP-only and All notifications, SMS-only filter, auto-copy, alerts, and card duration).
 4. On iPhone, enable **Settings → Bluetooth → ⓘ → Share System Notifications** and ensure **Settings → Notifications → Show Previews** is not `Never`.

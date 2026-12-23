@@ -9,7 +9,7 @@
     "en": "Reads notifications from a bound iPhone through Apple's ANCS service. Supports verification-code-only mode (auto-copy + Neko Island capsule) or forwarding all notifications to Windows. Notification text stays in memory only. Requires the ANCS grant and iPhone Share System Notifications.",
     "zh": "通过 Apple ANCS 服务读取已绑定 iPhone 的新通知，支持在「仅转发验证码」与「转发所有通知」模式间切换；识别验证码后自动复制并在状态栏/灵动岛显示胶囊。通知正文仅保存在内存。需要开启 ANCS 授权及 iPhone「共享系统通知」。"
   },
-  "version": "0.4.0",
+  "version": "0.4.1",
   "minNekodrop": "3.6.0",
   "kind": "integration",
   "category": "tool",

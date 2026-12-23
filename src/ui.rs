@@ -20,17 +20,21 @@ pub const ACTION_SCAN_REFRESH: &str = "scan_refresh";
 pub const ACTION_CONNECT_PREFIX: &str = "connect-";
 
 // Live setting actions handled directly on the plugin's standalone page.
-pub const ACTION_SET_FORWARD_MODE: &str = "set_forward_mode";
-pub const ACTION_SET_SMS_ONLY: &str = "set_sms_only";
-pub const ACTION_SET_AUTO_COPY: &str = "set_auto_copy";
-pub const ACTION_SET_NOTIFY_ON_OTP: &str = "set_notify_on_otp";
-pub const ACTION_SET_MASK_IN_NOTIFY: &str = "set_mask_in_notify";
-pub const ACTION_SET_DISPLAY_PREFIX: &str = "set_display_";
+pub const ACTION_MODE_OTP: &str = "set_mode_otp";
+pub const ACTION_MODE_ALL: &str = "set_mode_all";
+pub const ACTION_SMS_ONLY_ON: &str = "set_sms_only_on";
+pub const ACTION_SMS_ONLY_OFF: &str = "set_sms_only_off";
+pub const ACTION_AUTO_COPY_ON: &str = "set_auto_copy_on";
+pub const ACTION_AUTO_COPY_OFF: &str = "set_auto_copy_off";
+pub const ACTION_NOTIFY_ON: &str = "set_notify_on";
+pub const ACTION_NOTIFY_OFF: &str = "set_notify_off";
+pub const ACTION_MASK_ON: &str = "set_mask_on";
+pub const ACTION_MASK_OFF: &str = "set_mask_off";
+pub const FIELD_DISPLAY_SECONDS: &str = "display_seconds";
+pub const ACTION_SAVE_DISPLAY_SECONDS: &str = "save_display_seconds";
 pub const FIELD_DEVICE_ADDRESS: &str = "device_address";
 pub const ACTION_SAVE_DEVICE_ADDRESS: &str = "save_device_address";
 pub const ACTION_CLEAR_DEVICE_ADDRESS: &str = "clear_device_address";
-
-pub const DISPLAY_PRESETS: [u64; 4] = [30, 45, 90, 180];
 
 pub const BAR_PERMISSION_MISSING: &str =
     "未开启「读取 iPhone 通知（ANCS）」授权 · 前往「设置 → 插件」开启";
@@ -54,6 +58,8 @@ pub struct PageModel {
     pub notify_on_otp: bool,
     pub mask_in_notify: bool,
     pub display_seconds: u64,
+    pub display_seconds_input: String,
+    pub display_seconds_invalid: bool,
     pub manual_address_input: String,
     pub bluetooth_on: bool,
     pub bluetooth_peripheral: Option<bool>,
@@ -81,6 +87,8 @@ impl Default for PageModel {
             notify_on_otp: true,
             mask_in_notify: false,
             display_seconds: 45,
+            display_seconds_input: "45".to_string(),
+            display_seconds_invalid: false,
             manual_address_input: String::new(),
             bluetooth_on: false,
             bluetooth_peripheral: None,
@@ -145,12 +153,6 @@ pub fn address_from_connect_action(action_id: &str) -> Option<String> {
         &upper[8..10],
         &upper[10..12]
     ))
-}
-
-pub fn display_seconds_from_action(action_id: &str) -> Option<u64> {
-    let raw = action_id.strip_prefix(ACTION_SET_DISPLAY_PREFIX)?;
-    let seconds = raw.parse::<u64>().ok()?;
-    (10..=180).contains(&seconds).then_some(seconds)
 }
 
 /// Builds the OTP capsule exactly as the Neko Island forward contract expects.
@@ -251,6 +253,29 @@ fn bluetooth_row(model: &PageModel) -> Value {
     }
 }
 
+/// Two-option segmented pill row on a clean white background (no full-row tint).
+fn segmented_row(
+    title: &str,
+    left_id: &str,
+    left_label: &str,
+    right_id: &str,
+    right_label: &str,
+    right_active: bool,
+    disabled: bool,
+) -> Value {
+    let mut row = json!({
+        "title": title,
+        "buttons": [
+            {"id": left_id, "label": left_label, "primary": !right_active},
+            {"id": right_id, "label": right_label, "primary": right_active}
+        ]
+    });
+    if disabled {
+        row["disabled"] = json!(true);
+    }
+    row
+}
+
 fn connection_section(model: &PageModel) -> Value {
     let mut rows: Vec<Value> = Vec::new();
     rows.push(json!({"title": page_status(model)}));
@@ -272,69 +297,80 @@ fn connection_section(model: &PageModel) -> Value {
 }
 
 fn forwarding_section(model: &PageModel) -> Value {
-    let mode_title = if model.forward_all_notifications {
-        "转发信息模式：所有通知（关：仅验证码）"
-    } else {
-        "转发信息模式：仅验证码（开：所有通知）"
-    };
     json!({
         "title": "转发与筛选",
         "rows": [
-            {
-                "kind": "switch",
-                "id": ACTION_SET_FORWARD_MODE,
-                "title": mode_title,
-                "checked": model.forward_all_notifications
-            },
-            {
-                "kind": "switch",
-                "id": ACTION_SET_SMS_ONLY,
-                "title": "仅监听系统短信",
-                "checked": model.sms_only,
-                "disabled": model.forward_all_notifications
-            }
+            segmented_row(
+                "转发信息模式",
+                ACTION_MODE_OTP,
+                "仅验证码",
+                ACTION_MODE_ALL,
+                "全部通知",
+                model.forward_all_notifications,
+                false,
+            ),
+            segmented_row(
+                "仅监听系统短信",
+                ACTION_SMS_ONLY_ON,
+                "开启",
+                ACTION_SMS_ONLY_OFF,
+                "关闭",
+                !model.sms_only,
+                model.forward_all_notifications,
+            )
         ]
     })
 }
 
 fn otp_alerts_section(model: &PageModel) -> Value {
-    let preset_buttons: Vec<Value> = DISPLAY_PRESETS
-        .iter()
-        .map(|seconds| {
-            json!({
-                "id": format!("{ACTION_SET_DISPLAY_PREFIX}{seconds}"),
-                "label": format!("{seconds} 秒"),
-                "primary": model.display_seconds == *seconds
-            })
-        })
-        .collect();
+    let duration_status = if model.display_seconds_invalid {
+        "请输入 1~60 的整数秒数".to_string()
+    } else {
+        format!("当前显示时长：{} 秒", model.display_seconds)
+    };
     json!({
         "title": "验证码与提醒",
         "rows": [
+            segmented_row(
+                "自动复制验证码",
+                ACTION_AUTO_COPY_ON,
+                "开启",
+                ACTION_AUTO_COPY_OFF,
+                "关闭",
+                !model.auto_copy,
+                false,
+            ),
+            segmented_row(
+                "发送 Windows 提示通知",
+                ACTION_NOTIFY_ON,
+                "开启",
+                ACTION_NOTIFY_OFF,
+                "关闭",
+                !model.notify_on_otp,
+                false,
+            ),
+            segmented_row(
+                "在通知中隐藏验证码",
+                ACTION_MASK_ON,
+                "开启",
+                ACTION_MASK_OFF,
+                "关闭",
+                !model.mask_in_notify,
+                false,
+            ),
             {
-                "kind": "switch",
-                "id": ACTION_SET_AUTO_COPY,
-                "title": "自动复制验证码",
-                "checked": model.auto_copy
+                "kind": "input",
+                "id": FIELD_DISPLAY_SECONDS,
+                "title": "验证码卡片显示时长（1~60 秒）",
+                "value": sanitize_text(&model.display_seconds_input, 16)
             },
             {
-                "kind": "switch",
-                "id": ACTION_SET_NOTIFY_ON_OTP,
-                "title": "发送 Windows 提示通知",
-                "checked": model.notify_on_otp
-            },
-            {
-                "kind": "switch",
-                "id": ACTION_SET_MASK_IN_NOTIFY,
-                "title": "在通知中隐藏验证码",
-                "checked": model.mask_in_notify
-            },
-            {
-                "title": format!("验证码卡片显示时长 · {} 秒", model.display_seconds)
-            },
-            {
-                "kind": "tabs",
-                "buttons": preset_buttons
+                "title": duration_status,
+                "buttons": [{
+                    "id": ACTION_SAVE_DISPLAY_SECONDS,
+                    "label": "保存时长",
+                    "primary": true
+                }]
             }
         ]
     })
@@ -370,21 +406,11 @@ fn device_management_section(model: &PageModel) -> Value {
     }));
 
     let address_action_title = if model.manual_invalid {
-        "蓝牙地址格式无效（需 AA:BB:CC:DD:EE:FF）"
+        "蓝牙地址格式无效（需 AA:BB:CC:DD:EE:FF）".to_string()
     } else if let Some(address) = &model.manual_address {
-        // Show active pinned MAC right beside save/clear controls.
-        return {
-            rows.push(json!({
-                "title": format!("当前指定 · {address}"),
-                "buttons": [
-                    {"id": ACTION_SAVE_DEVICE_ADDRESS, "label": "保存地址", "primary": true},
-                    {"id": ACTION_CLEAR_DEVICE_ADDRESS, "label": "清除地址"}
-                ]
-            }));
-            json!({"title": "设备管理", "rows": rows})
-        };
+        format!("当前指定 · {address}")
     } else {
-        "保存手动蓝牙地址"
+        "保存手动蓝牙地址".to_string()
     };
 
     rows.push(json!({
@@ -516,6 +542,10 @@ mod tests {
                 assert!(title.chars().count() <= 120, "title too long: {title}");
                 assert!(hint.is_empty(), "unexpected 2nd-line hint: {hint}");
                 let kind = row["kind"].as_str().unwrap_or("");
+                assert!(
+                    !matches!(kind, "switch" | "checkbox"),
+                    "avoid full-row tinted switch/checkbox widgets"
+                );
                 let buttons = row["buttons"].as_array().map(Vec::as_slice).unwrap_or(&[]);
                 match kind {
                     "input" => {
@@ -523,12 +553,6 @@ mod tests {
                         assert!(key(id), "bad input id {id:?}");
                         assert!(fields.insert(id.to_string()), "duplicate field {id}");
                         assert!(row["value"].as_str().unwrap_or("").chars().count() <= 200);
-                        assert!(buttons.is_empty());
-                    }
-                    "checkbox" | "switch" => {
-                        let id = row["id"].as_str().unwrap_or("");
-                        assert!(key(id), "bad switch id {id:?}");
-                        assert!(controls.insert(id.to_string()), "duplicate control {id}");
                         assert!(buttons.is_empty());
                     }
                     "tabs" | "grid" => {
@@ -640,7 +664,7 @@ mod tests {
     }
 
     #[test]
-    fn granted_page_has_grouped_settings_with_slider_and_no_hints() {
+    fn granted_page_has_segmented_mode_and_custom_duration_input() {
         let page = page_payload(&granted_model());
         validate_page_like_host(&page);
         let sections = page["sections"].as_array().unwrap();
@@ -659,31 +683,35 @@ mod tests {
                 "首次连接步骤",
             ]
         );
+        let mode_row = &sections[1]["rows"][0];
+        assert_eq!(mode_row["title"], "转发信息模式");
+        assert_eq!(mode_row["buttons"][0]["id"], ACTION_MODE_OTP);
+        assert_eq!(mode_row["buttons"][0]["label"], "仅验证码");
+        assert_eq!(mode_row["buttons"][0]["primary"], true);
+        assert_eq!(mode_row["buttons"][1]["id"], ACTION_MODE_ALL);
+        assert_eq!(mode_row["buttons"][1]["label"], "全部通知");
+        assert_eq!(mode_row["buttons"][1]["primary"], false);
+
+        let otp_rows = sections[2]["rows"].as_array().unwrap();
+        assert_eq!(otp_rows[3]["kind"], "input");
+        assert_eq!(otp_rows[3]["id"], FIELD_DISPLAY_SECONDS);
+        assert_eq!(otp_rows[3]["value"], "45");
+        assert_eq!(otp_rows[4]["buttons"][0]["id"], ACTION_SAVE_DISPLAY_SECONDS);
+
         let text = page.to_string();
-        assert!(text.contains("转发信息模式：仅验证码（开：所有通知）"));
-        assert!(text.contains("仅监听系统短信"));
-        assert!(text.contains("自动复制验证码"));
-        assert!(text.contains("发送 Windows 提示通知"));
-        assert!(text.contains("在通知中隐藏验证码"));
-        assert!(text.contains("验证码卡片显示时长 · 45 秒"));
-        assert!(text.contains("connect-aabbccddeeff"));
-        assert!(text.contains("测试验证码"));
+        assert!(!text.contains("关：仅验证码"));
+        assert!(!text.contains("开：所有通知"));
     }
 
     #[test]
-    fn page_reflects_all_notifications_forward_mode_and_disables_sms_only() {
+    fn page_reflects_all_notifications_mode_and_disables_sms_only() {
         let mut model = granted_model();
         model.forward_all_notifications = true;
         let page = page_payload(&model);
         validate_page_like_host(&page);
         let forward_rows = page["sections"][1]["rows"].as_array().unwrap();
-        assert_eq!(forward_rows[0]["kind"], "switch");
-        assert_eq!(forward_rows[0]["checked"], true);
-        assert_eq!(
-            forward_rows[0]["title"],
-            "转发信息模式：所有通知（关：仅验证码）"
-        );
-        assert_eq!(forward_rows[1]["id"], ACTION_SET_SMS_ONLY);
+        assert_eq!(forward_rows[0]["buttons"][0]["primary"], false);
+        assert_eq!(forward_rows[0]["buttons"][1]["primary"], true);
         assert_eq!(forward_rows[1]["disabled"], true);
     }
 
@@ -730,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn connect_and_display_action_ids_round_trip() {
+    fn connect_action_ids_round_trip() {
         let id = connect_action_id("AA:BB:CC:DD:EE:FF");
         assert_eq!(id, "connect-aabbccddeeff");
         assert_eq!(
@@ -738,9 +766,5 @@ mod tests {
             Some("AA:BB:CC:DD:EE:FF")
         );
         assert_eq!(address_from_connect_action("connect-nope"), None);
-        assert_eq!(display_seconds_from_action("set_display_30"), Some(30));
-        assert_eq!(display_seconds_from_action("set_display_180"), Some(180));
-        assert_eq!(display_seconds_from_action("set_display_5"), None);
-        assert_eq!(display_seconds_from_action("set_display_999"), None);
     }
 }

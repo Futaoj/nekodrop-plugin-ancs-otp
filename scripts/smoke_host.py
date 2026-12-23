@@ -503,23 +503,37 @@ def run_all_notifications(exe: Path, data_dir: Path) -> None:
         lambda: "ANCS 已连接" in host.latest_page().get("message", ""),
         "connected page in all_notifications mode",
     )
-    assert "转发信息模式：仅验证码（开：所有通知）" in text(host.latest_page())
+    assert "转发信息模式" in text(host.latest_page())
+    assert "仅验证码" in text(host.latest_page())
+    assert "全部通知" in text(host.latest_page())
 
-    # Live-toggle forwarding mode switch on the standalone plugin page (no restart!).
+    # Live-switch forwarding mode via segmented button and save custom 1~60s display duration.
     host.send(
         {
             "do": "ui_action",
             "source": "page",
-            "id": "set_forward_mode",
-            "checked": True,
+            "id": "set_mode_all",
         }
     )
     host.pump_until(
-        lambda: "转发信息模式：所有通知（关：仅验证码）" in text(host.latest_page()),
+        lambda: "已切换为：全部通知" in host.latest_page().get("message", ""),
         "live switch to all_notifications mode",
+    )
+    host.send(
+        {
+            "do": "ui_action",
+            "source": "page",
+            "id": "save_display_seconds",
+            "values": {"display_seconds": "25"},
+        }
+    )
+    host.pump_until(
+        lambda: "当前显示时长：25 秒" in text(host.latest_page()),
+        "custom 1-60s display duration saved",
     )
     saved_settings = json.loads((data_dir / "settings.json").read_text(encoding="utf-8"))
     assert saved_settings["forwardMode"] == "all_notifications", saved_settings
+    assert saved_settings["displaySeconds"] == 25, saved_settings
 
     # 1. Non-OTP WeChat notification must be forwarded as a Windows notification without touching clipboard or OTP bar.
     uid1 = 0x22334455

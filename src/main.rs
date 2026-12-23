@@ -31,7 +31,9 @@ const NOTIFY_INTERVAL: Duration = Duration::from_millis(3100);
 const NOTICE_TTL: Duration = Duration::from_secs(30);
 const MAX_PENDING_NOTICES: usize = 4;
 const CONNECTION_STABLE_AFTER: Duration = Duration::from_secs(30);
-const PAGE_REFRESH_MS: u64 = 600;
+const PAGE_REFRESH_MS: u64 = 2500;
+const MIN_DISPLAY_SECONDS: u64 = 1;
+const MAX_DISPLAY_SECONDS: u64 = 60;
 const MAX_QUEUED_NOTIFICATIONS: usize = 8;
 const MAX_NEARBY_DEVICES: usize = 256;
 const STATE_FILE: &str = "state.json";
@@ -95,7 +97,7 @@ impl Settings {
             .filter(|value| value.is_finite())
             .map(|value| value.round() as i64)
             .unwrap_or(defaults.display_seconds as i64)
-            .clamp(10, 180) as u64;
+            .clamp(MIN_DISPLAY_SECONDS as i64, MAX_DISPLAY_SECONDS as i64) as u64;
         Self {
             forward_mode: ForwardMode::parse(values.get("forwardMode").and_then(Value::as_str)),
             auto_copy: values
@@ -169,6 +171,20 @@ struct StoredDevice {
     device_address: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device_alias: Option<String>,
+}
+
+fn parse_display_seconds(raw: &str) -> Option<u64> {
+    let trimmed = raw
+        .trim()
+        .trim_end_matches(|c: char| matches!(c, 's' | 'S' | '秒'))
+        .trim();
+    if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let seconds = trimmed.parse::<u64>().ok()?;
+    (MIN_DISPLAY_SECONDS..=MAX_DISPLAY_SECONDS)
+        .contains(&seconds)
+        .then_some(seconds)
 }
 
 fn normalize_mac(value: &str) -> Option<String> {
@@ -434,6 +450,8 @@ struct Engine {
     target: Option<BleTarget>,
     nearby: HashMap<String, NearbyDevice>,
     stored: StoredDevice,
+    display_seconds_input: String,
+    display_seconds_invalid: bool,
     config_device_address: Option<String>,
     config_device_invalid: bool,
     ignore_config_address: bool,
@@ -485,6 +503,8 @@ impl Engine {
             target: None,
             nearby: HashMap::new(),
             stored,
+            display_seconds_input: "45".to_string(),
+            display_seconds_invalid: false,
             config_device_address: None,
             config_device_invalid: false,
             ignore_config_address: false,
@@ -682,6 +702,8 @@ impl Engine {
         }
         self.settings = load_stored_settings(self.data_folder.as_deref())
             .unwrap_or_else(|| Settings::from_values(&message["values"]));
+        self.display_seconds_input = self.settings.display_seconds.to_string();
+        self.display_seconds_invalid = false;
         self.ancs_granted = message
             .get("ancsGranted")
             .and_then(Value::as_bool)
@@ -923,7 +945,7 @@ impl Engine {
         let changed = self.nearby.get(&address).is_none_or(|old| {
             old.name != name
                 || old.address_type != address_type
-                || (old.rssi as i32 - rssi as i32).abs() >= 3
+                || (old.rssi as i32 - rssi as i32).abs() >= 8
         });
         self.nearby.insert(
             address,
@@ -1587,16 +1609,19 @@ impl Engine {
             ui::ACTION_SCAN_REFRESH => self.restart_scan(),
             ui::ACTION_FORGET_DEVICE => self.forget_device(),
             ui::ACTION_TEST_OTP => self.test_otp(),
-            ui::ACTION_SET_FORWARD_MODE => self.set_forward_mode(message.get("checked").and_then(Value::as_bool)),
-            ui::ACTION_SET_SMS_ONLY => self.set_sms_only(message.get("checked").and_then(Value::as_bool)),
-            ui::ACTION_SET_AUTO_COPY => self.set_auto_copy(message.get("checked").and_then(Value::as_bool)),
-            ui::ACTION_SET_NOTIFY_ON_OTP => self.set_notify_on_otp(message.get("checked").and_then(Value::as_bool)),
-            ui::ACTION_SET_MASK_IN_NOTIFY => self.set_mask_in_notify(message.get("checked").and_then(Value::as_bool)),
+            ui::ACTION_MODE_OTP => self.set_forward_mode(false),
+            ui::ACTION_MODE_ALL => self.set_forward_mode(true),
+            ui::ACTION_SMS_ONLY_ON => self.set_sms_only(true),
+            ui::ACTION_SMS_ONLY_OFF => self.set_sms_only(false),
+            ui::ACTION_AUTO_COPY_ON => self.set_auto_copy(true),
+            ui::ACTION_AUTO_COPY_OFF => self.set_auto_copy(false),
+            ui::ACTION_NOTIFY_ON => self.set_notify_on_otp(true),
+            ui::ACTION_NOTIFY_OFF => self.set_notify_on_otp(false),
+            ui::ACTION_MASK_ON => self.set_mask_in_notify(true),
+            ui::ACTION_MASK_OFF => self.set_mask_in_notify(false),
+            ui::ACTION_SAVE_DISPLAY_SECONDS => self.save_display_seconds(message),
             ui::ACTION_SAVE_DEVICE_ADDRESS => self.save_manual_device_address(message),
             ui::ACTION_CLEAR_DEVICE_ADDRESS => self.clear_manual_device_address(),
-            other if other.starts_with(ui::ACTION_SET_DISPLAY_PREFIX) => {
-                self.set_display_seconds_from_action(other)
-            }
             other if other.starts_with(ui::ACTION_CONNECT_PREFIX) => {
                 self.connect_from_action(other)
             }
@@ -1633,8 +1658,7 @@ impl Engine {
         }
     }
 
-    fn set_forward_mode(&mut self, checked: Option<bool>) {
-        let all = checked.unwrap_or(self.settings.forward_mode != ForwardMode::AllNotifications);
+    fn set_forward_mode(&mut self, all: bool) {
         self.settings.forward_mode = if all {
             ForwardMode::AllNotifications
         } else {
@@ -1642,9 +1666,9 @@ impl Engine {
         };
         self.persist_settings();
         self.feedback = if all {
-            "已切换为：转发所有通知".to_string()
+            "已切换为：全部通知".to_string()
         } else {
-            "已切换为：仅转发验证码".to_string()
+            "已切换为：仅验证码".to_string()
         };
         self.log(if all {
             "ancs: forward mode set to all_notifications"
@@ -1654,8 +1678,7 @@ impl Engine {
         self.refresh_page(true);
     }
 
-    fn set_sms_only(&mut self, checked: Option<bool>) {
-        let next = checked.unwrap_or(!self.settings.sms_only);
+    fn set_sms_only(&mut self, next: bool) {
         self.settings.sms_only = next;
         self.persist_settings();
         self.feedback = if next {
@@ -1666,8 +1689,7 @@ impl Engine {
         self.refresh_page(true);
     }
 
-    fn set_auto_copy(&mut self, checked: Option<bool>) {
-        let next = checked.unwrap_or(!self.settings.auto_copy);
+    fn set_auto_copy(&mut self, next: bool) {
         self.settings.auto_copy = next;
         self.persist_settings();
         self.feedback = if next {
@@ -1678,8 +1700,7 @@ impl Engine {
         self.refresh_page(true);
     }
 
-    fn set_notify_on_otp(&mut self, checked: Option<bool>) {
-        let next = checked.unwrap_or(!self.settings.notify_on_otp);
+    fn set_notify_on_otp(&mut self, next: bool) {
         self.settings.notify_on_otp = next;
         self.persist_settings();
         self.feedback = if next {
@@ -1690,8 +1711,7 @@ impl Engine {
         self.refresh_page(true);
     }
 
-    fn set_mask_in_notify(&mut self, checked: Option<bool>) {
-        let next = checked.unwrap_or(!self.settings.mask_in_notify);
+    fn set_mask_in_notify(&mut self, next: bool) {
         self.settings.mask_in_notify = next;
         self.persist_settings();
         self.feedback = if next {
@@ -1702,11 +1722,24 @@ impl Engine {
         self.refresh_page(true);
     }
 
-    fn set_display_seconds_from_action(&mut self, action: &str) {
-        let Some(seconds) = ui::display_seconds_from_action(action) else {
+    fn save_display_seconds(&mut self, message: &Value) {
+        let raw = message
+            .get("values")
+            .and_then(|v| v.get(ui::FIELD_DISPLAY_SECONDS))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let Some(seconds) = parse_display_seconds(&raw) else {
+            self.display_seconds_input = ui::sanitize_text(&raw, 16);
+            self.display_seconds_invalid = true;
+            self.feedback = "请输入 1~60 的整数秒数".to_string();
+            self.refresh_page(true);
             return;
         };
         self.settings.display_seconds = seconds;
+        self.display_seconds_input = seconds.to_string();
+        self.display_seconds_invalid = false;
         self.persist_settings();
         self.feedback = format!("验证码卡片显示时长已设为 {seconds} 秒");
         self.refresh_page(true);
@@ -2056,6 +2089,8 @@ impl Engine {
             notify_on_otp: self.settings.notify_on_otp,
             mask_in_notify: self.settings.mask_in_notify,
             display_seconds: self.settings.display_seconds,
+            display_seconds_input: self.display_seconds_input.clone(),
+            display_seconds_invalid: self.display_seconds_invalid,
             manual_address_input: self.settings.device_address.clone(),
             bluetooth_on: self.bluetooth_on,
             bluetooth_peripheral: self.bluetooth_peripheral,
@@ -2326,12 +2361,22 @@ mod tests {
         assert!(!custom.notify_on_otp);
         assert!(custom.mask_in_notify);
         assert!(!custom.sms_only);
-        assert_eq!(custom.display_seconds, 180);
+        assert_eq!(custom.display_seconds, 60);
         assert_eq!(custom.device_address, "aa:bb:cc:dd:ee:ff");
         assert_eq!(
-            Settings::from_values(&json!({"displaySeconds": 1})).display_seconds,
-            10
+            Settings::from_values(&json!({"displaySeconds": 0})).display_seconds,
+            1
         );
+        assert_eq!(
+            Settings::from_values(&json!({"displaySeconds": 1})).display_seconds,
+            1
+        );
+        assert_eq!(parse_display_seconds("1"), Some(1));
+        assert_eq!(parse_display_seconds(" 45s "), Some(45));
+        assert_eq!(parse_display_seconds("60秒"), Some(60));
+        assert_eq!(parse_display_seconds("0"), None);
+        assert_eq!(parse_display_seconds("61"), None);
+        assert_eq!(parse_display_seconds("abc"), None);
         assert_eq!(
             Settings::from_values(&json!({"forwardMode": "unknown"})).forward_mode,
             ForwardMode::OtpOnly
@@ -2471,7 +2516,7 @@ mod tests {
             notify_on_otp: true,
             mask_in_notify: true,
             sms_only: false,
-            display_seconds: 90,
+            display_seconds: 30,
             device_address: "AA:BB:CC:DD:EE:FF".into(),
         };
         write_stored_settings(&temp, &settings).unwrap();
@@ -2486,7 +2531,7 @@ mod tests {
         assert!(loaded.notify_on_otp);
         assert!(loaded.mask_in_notify);
         assert!(!loaded.sms_only);
-        assert_eq!(loaded.display_seconds, 90);
+        assert_eq!(loaded.display_seconds, 30);
         assert_eq!(loaded.device_address, "AA:BB:CC:DD:EE:FF");
         let _ = fs::remove_dir_all(&temp);
     }
