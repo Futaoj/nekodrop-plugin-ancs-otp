@@ -226,6 +226,7 @@ class FakeHost:
 
 def values(**overrides) -> dict:
     base = {
+        "forwardMode": "otp_only",
         "autoCopy": True,
         "notifyOnOtp": True,
         "maskInNotify": False,
@@ -293,12 +294,12 @@ def run_ungranted(exe: Path, data_dir: Path) -> None:
     assert host.shutdown() == 0
 
 
-def make_ds_response(uid: int) -> bytes:
+def make_ds_custom(uid: int, app_id: str, title: str, subtitle: str, message: str) -> bytes:
     attrs = [
-        (0, b"com.apple.MobileSMS\x00"),
-        (1, "招商银行".encode("utf-8") + b"\x00"),
-        (2, b"\x00"),
-        (3, "【招商银行】您的验证码是492013，5分钟内有效，请勿泄露。".encode("utf-8") + b"\x00"),
+        (0, app_id.encode("utf-8") + b"\x00"),
+        (1, title.encode("utf-8") + b"\x00"),
+        (2, subtitle.encode("utf-8") + b"\x00"),
+        (3, message.encode("utf-8") + b"\x00"),
     ]
     out = bytearray([0]) + uid.to_bytes(4, "little")
     for attr, payload in attrs:
@@ -306,6 +307,16 @@ def make_ds_response(uid: int) -> bytes:
         out.extend(len(payload).to_bytes(2, "little"))
         out.extend(payload)
     return bytes(out)
+
+
+def make_ds_response(uid: int) -> bytes:
+    return make_ds_custom(
+        uid,
+        "com.apple.MobileSMS",
+        "招商银行",
+        "",
+        "【招商银行】您的验证码是492013，5分钟内有效，请勿泄露。",
+    )
 
 
 def run_granted(exe: Path, data_dir: Path) -> None:
@@ -467,6 +478,93 @@ def run_granted(exe: Path, data_dir: Path) -> None:
     assert host.shutdown() == 0
 
 
+def run_all_notifications(exe: Path, data_dir: Path) -> None:
+    host = FakeHost(exe, data_dir, granted=True)
+    host.send(
+        {
+            "do": "config",
+            "values": values(forwardMode="all_notifications", smsOnly=True),
+            "ancsGranted": True,
+        }
+    )
+    host.pump_until(lambda: host.calls_named("gatt_serve"), "gatt_serve in all_notifications mode")
+    host.send(
+        {
+            "do": "gatt_written",
+            "server": 1,
+            "uuid": BIND_CHAR,
+            "device": TEST_DEVICE,
+            "offset": 0,
+            "data": "01",
+        }
+    )
+    host.pump_until(
+        lambda: "ANCS 已连接" in host.latest_page().get("message", ""),
+        "connected page in all_notifications mode",
+    )
+    assert "转发模式 · 转发所有通知" in text(host.latest_page())
+
+    # 1. Non-OTP WeChat notification must be forwarded as a Windows notification without touching clipboard or OTP bar.
+    uid1 = 0x22334455
+    host.send(
+        {
+            "do": "gatt_value",
+            "conn": CONN,
+            "handle": 41,
+            "data": (bytes([0, 0x02, 4, 1]) + uid1.to_bytes(4, "little")).hex(),
+        }
+    )
+    host.pump_until(lambda: len(host.calls_named("gatt_write")) >= 1, "query for general notification")
+    resp1 = make_ds_custom(uid1, "com.tencent.xin", "张三", "", "晚上一起吃饭吗？")
+    for offset in range(0, len(resp1), 20):
+        host.send(
+            {
+                "do": "gatt_value",
+                "conn": CONN,
+                "handle": 43,
+                "data": resp1[offset : offset + 20].hex(),
+            }
+        )
+    host.pump_until(lambda: len(host.notifications) >= 1, "forwarded general notification")
+    assert host.notifications[-1]["title"] == "微信 · 张三", host.notifications[-1]
+    assert host.notifications[-1]["text"] == "晚上一起吃饭吗？", host.notifications[-1]
+    assert not host.clipboard, host.clipboard
+    assert host.latest_bar()["visible"] is False, host.latest_bar()
+
+    # 2. Email OTP in all_notifications mode still extracts & copies even if smsOnly is true.
+    uid2 = 0x22334456
+    host.send(
+        {
+            "do": "gatt_value",
+            "conn": CONN,
+            "handle": 41,
+            "data": (bytes([0, 0x02, 6, 1]) + uid2.to_bytes(4, "little")).hex(),
+        }
+    )
+    host.pump_until(lambda: len(host.calls_named("gatt_write")) >= 2, "query for email OTP")
+    resp2 = make_ds_custom(uid2, "com.google.Gmail", "Google", "", "Your verification code is 847291.")
+    for offset in range(0, len(resp2), 20):
+        host.send(
+            {
+                "do": "gatt_value",
+                "conn": CONN,
+                "handle": 43,
+                "data": resp2[offset : offset + 20].hex(),
+            }
+        )
+    host.pump_until(
+        lambda: host.clipboard and host.clipboard[-1] == "847291",
+        "email OTP clipboard in all_notifications mode",
+    )
+    assert host.latest_bar()["visible"] is True
+    assert "847291" in host.latest_bar()["text"]
+    logs = host.stderr_text()
+    assert "ancs: notification forwarded" in logs, logs
+    for forbidden in ("张三", "晚上一起吃饭吗", "847291"):
+        assert forbidden not in logs, f"private content leaked: {forbidden!r}"
+    assert host.shutdown() == 0
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(f"usage: {Path(sys.argv[0]).name} <nekodrop-ancs-otp.exe>", file=sys.stderr)
@@ -478,12 +576,16 @@ def main() -> int:
         base = Path(tmp)
         ungranted = base / "ungranted"
         granted = base / "granted"
+        all_notes = base / "all_notes"
         ungranted.mkdir()
         granted.mkdir()
+        all_notes.mkdir()
         run_ungranted(exe, ungranted)
         print("smoke: ungranted path OK (no BLE calls, warning UI, test OTP)")
         run_granted(exe, granted)
         print("smoke: granted ANCS flow OK (binding, ANCS query, OTP, bar, menu, privacy)")
+        run_all_notifications(exe, all_notes)
+        print("smoke: all_notifications mode OK (general forwarding + email OTP + privacy)")
     return 0
 
 

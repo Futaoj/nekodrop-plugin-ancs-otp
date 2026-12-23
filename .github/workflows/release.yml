@@ -95,6 +95,6 @@ jobs:
 
           - Plugin ID: ``ancs-otp``
           - SHA-256: ``$($env:PKG_SHA)``
-          - Supports iPhone SMS & Email/App OTP capture over Apple ANCS (requires nekodrop v3.6.0+ and ANCS grant).
+          - Supports switching between **Verification codes only** and **All notifications** forwarding over Apple ANCS (requires nekodrop v3.6.0+ and ANCS grant).
           "@
           gh release create $tag $pkg $sha --title "ancs-otp $tag" --notes $notes

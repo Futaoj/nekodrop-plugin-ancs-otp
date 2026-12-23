@@ -27,7 +27,9 @@ use std::time::{Duration, Instant};
 
 const RETRY_SECONDS: [u64; 4] = [2, 5, 10, 30];
 const QUERY_TIMEOUT: Duration = Duration::from_secs(5);
-const NOTIFY_INTERVAL: Duration = Duration::from_secs(3);
+const NOTIFY_INTERVAL: Duration = Duration::from_millis(3100);
+const NOTICE_TTL: Duration = Duration::from_secs(30);
+const MAX_PENDING_NOTICES: usize = 4;
 const CONNECTION_STABLE_AFTER: Duration = Duration::from_secs(30);
 const PAGE_REFRESH_MS: u64 = 600;
 const MAX_QUEUED_NOTIFICATIONS: usize = 8;
@@ -35,8 +37,24 @@ const MAX_NEARBY_DEVICES: usize = 256;
 const STATE_FILE: &str = "state.json";
 const STATE_TMP_FILE: &str = "state.json.tmp";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ForwardMode {
+    OtpOnly,
+    AllNotifications,
+}
+
+impl ForwardMode {
+    fn parse(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some("all_notifications") => Self::AllNotifications,
+            _ => Self::OtpOnly,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Settings {
+    forward_mode: ForwardMode,
     auto_copy: bool,
     notify_on_otp: bool,
     mask_in_notify: bool,
@@ -48,6 +66,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            forward_mode: ForwardMode::OtpOnly,
             auto_copy: true,
             notify_on_otp: true,
             mask_in_notify: false,
@@ -69,6 +88,7 @@ impl Settings {
             .unwrap_or(defaults.display_seconds as i64)
             .clamp(10, 180) as u64;
         Self {
+            forward_mode: ForwardMode::parse(values.get("forwardMode").and_then(Value::as_str)),
             auto_copy: values
                 .get("autoCopy")
                 .and_then(Value::as_bool)
@@ -233,6 +253,72 @@ fn compose_notification_body(code: &str, copied: bool, auto_copy: bool, masked: 
     }
 }
 
+fn friendly_app_name(app_id: &str) -> String {
+    let trimmed = app_id.trim();
+    match trimmed {
+        "com.apple.MobileSMS" => "信息".to_string(),
+        "com.apple.mobilemail" => "邮件".to_string(),
+        "com.google.Gmail" => "Gmail".to_string(),
+        "com.microsoft.Office.Outlook" => "Outlook".to_string(),
+        "com.tencent.xin" => "微信".to_string(),
+        "com.tencent.mqq" => "QQ".to_string(),
+        "com.tencent.qqmail" => "QQ邮箱".to_string(),
+        "com.netease.mailmaster" => "网易邮箱".to_string(),
+        "com.laiwang.DingTalk" => "钉钉".to_string(),
+        "com.ss.iphone.lark" | "com.bytedance.ee.lark" => "飞书".to_string(),
+        "ph.telegra.Telegraph" => "Telegram".to_string(),
+        "net.whatsapp.WhatsApp" => "WhatsApp".to_string(),
+        "com.apple.mobilephone" => "电话".to_string(),
+        "com.apple.mobilecal" => "日历".to_string(),
+        "com.apple.reminders" => "提醒事项".to_string(),
+        _ => {
+            let short = trimmed
+                .rsplit('.')
+                .next()
+                .filter(|part| !part.is_empty())
+                .unwrap_or(trimmed);
+            ui::sanitize_text(short, 24)
+        }
+    }
+}
+
+fn compose_general_notification(notification: &AncsNotification) -> (String, String) {
+    let app = friendly_app_name(&notification.app_id);
+    let raw_title = ui::sanitize_text(&notification.title, 48);
+    let title = if !raw_title.is_empty() && !app.is_empty() && !raw_title.eq_ignore_ascii_case(&app)
+    {
+        ui::sanitize_text(&format!("{app} · {raw_title}"), 64)
+    } else if !raw_title.is_empty() {
+        ui::sanitize_text(&raw_title, 64)
+    } else if !app.is_empty() {
+        ui::sanitize_text(&format!("iPhone · {app}"), 64)
+    } else {
+        "iPhone 通知".to_string()
+    };
+
+    let subtitle = ui::sanitize_text(&notification.subtitle, 120);
+    let message = ui::sanitize_text(&notification.message, 256);
+    let body = if !subtitle.is_empty() && !message.is_empty() {
+        ui::sanitize_text(&format!("{subtitle} · {message}"), 256)
+    } else if !message.is_empty() {
+        message
+    } else if !subtitle.is_empty() {
+        subtitle
+    } else {
+        "收到一条新通知".to_string()
+    };
+
+    (title, body)
+}
+
+#[derive(Debug)]
+struct PendingNotice {
+    title: String,
+    body: String,
+    log_label: &'static str,
+    expires_at: Instant,
+}
+
 #[derive(Debug, Clone)]
 struct BleTarget {
     address: String,
@@ -325,6 +411,7 @@ struct Engine {
     clipboard_available: bool,
     notify_available: bool,
     last_notify_attempt: Option<Instant>,
+    pending_notices: VecDeque<PendingNotice>,
     bluetooth_on: bool,
     bluetooth_peripheral: Option<bool>,
     bar_sent: Option<String>,
@@ -372,6 +459,7 @@ impl Engine {
             clipboard_available: true,
             notify_available: true,
             last_notify_attempt: None,
+            pending_notices: VecDeque::new(),
             bluetooth_on: false,
             bluetooth_peripheral: None,
             bar_sent: None,
@@ -419,6 +507,13 @@ impl Engine {
         }
         if let Some(pending) = &self.pending_query {
             consider(pending.deadline);
+        }
+        if !self.pending_notices.is_empty() && !self.paused && self.notify_available {
+            let due = self
+                .last_notify_attempt
+                .map(|last| last + NOTIFY_INTERVAL)
+                .unwrap_or(now);
+            consider(due);
         }
         if self.configured && self.ancs_granted && !self.paused {
             if self.server_id.is_none()
@@ -507,6 +602,8 @@ impl Engine {
                 self.start_scan();
             }
         }
+
+        self.flush_pending_notices();
 
         if self.ui_dirty
             && self
@@ -1020,20 +1117,28 @@ impl Engine {
     }
 
     fn process_notification(&mut self, notification: &AncsNotification) {
-        let Some(matched) = otp::extract_otp(notification, self.settings.sms_only) else {
-            self.log("ancs: ignored (no otp match)");
-            return;
+        let sms_only = match self.settings.forward_mode {
+            ForwardMode::OtpOnly => self.settings.sms_only,
+            ForwardMode::AllNotifications => false,
         };
-        let len = matched.code.chars().count();
-        if !self
-            .dedup
-            .allow(&matched.code, &matched.sender, Instant::now())
-        {
-            self.log(&format!("ancs: duplicate suppressed (len={len})"));
+        if let Some(matched) = otp::extract_otp(notification, sms_only) {
+            let len = matched.code.chars().count();
+            if !self
+                .dedup
+                .allow(&matched.code, &matched.sender, Instant::now())
+            {
+                self.log(&format!("ancs: duplicate suppressed (len={len})"));
+                return;
+            }
+            self.log(&format!("ancs: otp matched (len={len})"));
+            self.activate_match(matched);
             return;
         }
-        self.log(&format!("ancs: otp matched (len={len})"));
-        self.activate_match(matched);
+        if self.settings.forward_mode == ForwardMode::AllNotifications {
+            self.forward_general_notification(notification);
+        } else {
+            self.log("ancs: ignored (no otp match)");
+        }
     }
 
     fn activate_match(&mut self, matched: OtpMatch) {
@@ -1094,26 +1199,92 @@ impl Engine {
         if !self.settings.notify_on_otp || !self.notify_available {
             return;
         }
-        let now = Instant::now();
-        if self
-            .last_notify_attempt
-            .is_some_and(|last| now.saturating_duration_since(last) < NOTIFY_INTERVAL)
-        {
-            self.log("ancs: notify throttled");
-            return;
-        }
-        self.last_notify_attempt = Some(now);
         let title = compose_notification_title(sender);
         let body = compose_notification_body(code, copied, auto_copy, self.settings.mask_in_notify);
+        self.send_or_queue_notice(title, body, "ancs: notification shown", true);
+    }
+
+    fn forward_general_notification(&mut self, notification: &AncsNotification) {
+        if !self.notify_available {
+            return;
+        }
+        let (title, body) = compose_general_notification(notification);
+        self.send_or_queue_notice(title, body, "ancs: notification forwarded", false);
+    }
+
+    fn can_notify_now(&self, now: Instant) -> bool {
+        self.last_notify_attempt
+            .is_none_or(|last| now.saturating_duration_since(last) >= NOTIFY_INTERVAL)
+    }
+
+    fn send_or_queue_notice(
+        &mut self,
+        title: String,
+        body: String,
+        log_label: &'static str,
+        priority: bool,
+    ) {
+        if !self.notify_available {
+            return;
+        }
+        let now = Instant::now();
+        if self.can_notify_now(now) && (priority || self.pending_notices.is_empty()) {
+            self.send_notify_rpc(&title, &body, log_label);
+            return;
+        }
+        let notice = PendingNotice {
+            title,
+            body,
+            log_label,
+            expires_at: now + NOTICE_TTL,
+        };
+        if self.pending_notices.len() >= MAX_PENDING_NOTICES {
+            if priority {
+                self.pending_notices.pop_back();
+            } else {
+                self.pending_notices.pop_front();
+            }
+        }
+        if priority {
+            self.pending_notices.push_front(notice);
+        } else {
+            self.pending_notices.push_back(notice);
+        }
+        self.log("ancs: notify queued");
+    }
+
+    fn flush_pending_notices(&mut self) {
+        if self.paused || !self.notify_available || self.pending_notices.is_empty() {
+            return;
+        }
+        let now = Instant::now();
+        while self
+            .pending_notices
+            .front()
+            .is_some_and(|notice| now >= notice.expires_at)
+        {
+            self.pending_notices.pop_front();
+        }
+        if !self.can_notify_now(now) {
+            return;
+        }
+        if let Some(notice) = self.pending_notices.pop_front() {
+            self.send_notify_rpc(&notice.title, &notice.body, notice.log_label);
+        }
+    }
+
+    fn send_notify_rpc(&mut self, title: &str, body: &str, log_label: &'static str) {
+        self.last_notify_attempt = Some(Instant::now());
         match self.client.call_value(
             "notify",
             json!({"title": title, "text": body}),
             Duration::from_secs(4),
         ) {
-            Ok(_) => self.log("ancs: notification shown"),
+            Ok(_) => self.log(log_label),
             Err(error) => {
                 if error.is_permission_error() {
                     self.notify_available = false;
+                    self.pending_notices.clear();
                     self.log("ancs: notify permission unavailable");
                 } else {
                     self.log(&format!("ancs: notify failed ({})", error.kind()));
@@ -1442,6 +1613,7 @@ impl Engine {
         self.paused = !self.paused;
         if self.paused {
             self.clear_pending_queries();
+            self.pending_notices.clear();
             self.active = None;
             self.retry_at = None;
             self.scan_retry_at = None;
@@ -1676,6 +1848,7 @@ impl Engine {
         ui::PageModel {
             ancs_granted: self.ancs_granted,
             paused: self.paused,
+            forward_all_notifications: self.settings.forward_mode == ForwardMode::AllNotifications,
             bluetooth_on: self.bluetooth_on,
             bluetooth_peripheral: self.bluetooth_peripheral,
             manual_invalid: self.config_device_invalid,
@@ -1737,6 +1910,7 @@ impl Engine {
 
     fn shutdown(&mut self) {
         self.clear_pending_queries();
+        self.pending_notices.clear();
         self.active = None;
         self.phase = Phase::Disconnected;
         if self.scanning {
@@ -1922,6 +2096,7 @@ mod tests {
     #[test]
     fn settings_parse_defaults_bounds_and_boolean_values() {
         let defaults = Settings::from_values(&json!({}));
+        assert_eq!(defaults.forward_mode, ForwardMode::OtpOnly);
         assert!(defaults.auto_copy);
         assert!(defaults.notify_on_otp);
         assert!(!defaults.mask_in_notify);
@@ -1930,6 +2105,7 @@ mod tests {
         assert_eq!(defaults.device_address, "");
 
         let custom = Settings::from_values(&json!({
+            "forwardMode": "all_notifications",
             "autoCopy": false,
             "notifyOnOtp": false,
             "maskInNotify": true,
@@ -1937,6 +2113,7 @@ mod tests {
             "displaySeconds": 999,
             "deviceAddress": " aa:bb:cc:dd:ee:ff "
         }));
+        assert_eq!(custom.forward_mode, ForwardMode::AllNotifications);
         assert!(!custom.auto_copy);
         assert!(!custom.notify_on_otp);
         assert!(custom.mask_in_notify);
@@ -1947,6 +2124,63 @@ mod tests {
             Settings::from_values(&json!({"displaySeconds": 1})).display_seconds,
             10
         );
+        assert_eq!(
+            Settings::from_values(&json!({"forwardMode": "unknown"})).forward_mode,
+            ForwardMode::OtpOnly
+        );
+    }
+
+    #[test]
+    fn general_notification_formatting_handles_known_apps_and_limits() {
+        let wechat = AncsNotification {
+            uid: 1,
+            app_id: "com.tencent.xin".into(),
+            title: "张三".into(),
+            subtitle: String::new(),
+            message: "晚上一起吃饭吗？".into(),
+        };
+        assert_eq!(
+            compose_general_notification(&wechat),
+            ("微信 · 张三".to_string(), "晚上一起吃饭吗？".to_string())
+        );
+
+        let mail = AncsNotification {
+            uid: 2,
+            app_id: "com.google.Gmail".into(),
+            title: "GitHub".into(),
+            subtitle: "PR Merged".into(),
+            message: "Your pull request was merged.".into(),
+        };
+        assert_eq!(
+            compose_general_notification(&mail),
+            (
+                "Gmail · GitHub".to_string(),
+                "PR Merged · Your pull request was merged.".to_string()
+            )
+        );
+
+        let same_title = AncsNotification {
+            uid: 3,
+            app_id: "com.google.Gmail".into(),
+            title: "Gmail".into(),
+            subtitle: String::new(),
+            message: String::new(),
+        };
+        assert_eq!(
+            compose_general_notification(&same_title),
+            ("Gmail".to_string(), "收到一条新通知".to_string())
+        );
+
+        let long_msg = AncsNotification {
+            uid: 4,
+            app_id: "com.example.MyApp".into(),
+            title: "标".repeat(80),
+            subtitle: String::new(),
+            message: "正".repeat(300),
+        };
+        let (title, body) = compose_general_notification(&long_msg);
+        assert!(title.chars().count() <= 64);
+        assert!(body.chars().count() <= 256);
     }
 
     #[test]

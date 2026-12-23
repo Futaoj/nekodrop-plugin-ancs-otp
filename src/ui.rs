@@ -35,6 +35,7 @@ pub struct NearbyView {
 pub struct PageModel {
     pub ancs_granted: bool,
     pub paused: bool,
+    pub forward_all_notifications: bool,
     pub bluetooth_on: bool,
     pub bluetooth_peripheral: Option<bool>,
     pub manual_invalid: bool,
@@ -228,6 +229,13 @@ fn connection_section(model: &PageModel) -> Value {
     }
     rows.push(status_row);
     rows.push(bluetooth_row(model));
+    rows.push(json!({
+        "title": if model.forward_all_notifications {
+            "转发模式 · 转发所有通知"
+        } else {
+            "转发模式 · 仅转发验证码"
+        }
+    }));
     if model.manual_invalid {
         rows.push(json!({
             "title": "手动地址格式无效",
@@ -523,7 +531,19 @@ mod tests {
         assert!(text.contains("connect-aabbccddeeff"));
         assert!(text.contains("重新连接"));
         assert!(text.contains("暂停抓取"));
+        assert!(text.contains("转发模式 · 仅转发验证码"));
         assert!(text.contains("AA:BB:CC:DD:EE:FF"));
+    }
+
+    #[test]
+    fn page_reflects_all_notifications_forward_mode() {
+        let mut model = granted_model();
+        model.forward_all_notifications = true;
+        let page = page_payload(&model);
+        validate_page_like_host(&page);
+        let text = page.to_string();
+        assert!(text.contains("转发模式 · 转发所有通知"));
+        assert!(!text.contains("转发模式 · 仅转发验证码"));
     }
 
     #[test]

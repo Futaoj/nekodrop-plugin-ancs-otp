@@ -4,7 +4,7 @@
 
 - **Plugin ID**: `ancs-otp`
 - **Publisher**: `Futaoj`
-- **Version**: `0.2.0`
+- **Version**: `0.3.0`
 - **Repository**: [Futaoj/nekodrop-plugin-ancs-otp](https://github.com/Futaoj/nekodrop-plugin-ancs-otp)
 - **Requirements**: Windows 10 / 11（带蓝牙）、nekodrop `v3.6.0+`、iPhone（iOS）
 - **Sandbox Permissions**: `bluetooth`, `ancs`, `clipboard`, `notify`, `ui-bar`, `ui-menu`（**无 `lan` / `internet` / 文件读写权限**）
@@ -13,8 +13,10 @@
 
 ## 核心特性
 
-- **短信 & 邮箱验证码全支持**
-  - 默认仅监听系统短信（`com.apple.MobileSMS`），在插件设置里关闭「仅监听系统短信」即可同时抓取 **Apple Mail、Gmail、Outlook、QQ 邮箱、微信、Telegram** 等任何带推送预览的验证码。
+- **双转发模式自由切换（v0.3.0 新增）**
+  - **仅转发验证码（默认）**：仅在识别到验证码时自动复制并提醒；可配合「仅监听系统短信」开关选择只听短信，或同时监听 **Apple Mail、Gmail、Outlook、QQ 邮箱、微信、Telegram** 等应用的验证码。
+  - **转发所有通知**：将 iPhone 收到的全部新通知（微信、QQ、邮件、日历、快递、来电等）实时转发为 Windows 系统通知；遇到包含验证码的通知时，仍会自动提取、写入剪贴板并在灵动岛/状态栏展示胶囊。
+  - 内置短时队列排队发送，避免短时间连发多条消息时触发通知节流而丢失。
 - **高精度中英文识别，强抗误报**
   - 支持 4–8 位数字码、`123-456` / `123 456`、`G-123456` 及强语境 6 位混合码；
   - 自动排除快递取件码（丰巢/驿站/菜鸟）、银行卡尾号、金额、日期时间、手机号、客服热线、订单号与 URL 中的数字；
@@ -34,7 +36,7 @@
 
 1. **安装插件**
    - **从自定义商店源安装**：打开 nekodrop → **设置 → 商店 → 添加来源**，填入 `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` 后安装；
-   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.2.0.nekoplugin`，在 **设置 → 商店 → 从文件安装** 选择该文件，确认权限并完成安装。
+   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.3.0.nekoplugin`，在 **设置 → 商店 → 从文件安装** 选择该文件，确认权限并完成安装。
 2. **开启独立 ANCS 授权（必须）**
    - 打开 **设置 → 商店 → 已安装插件**，点开本插件，勾选 **「读取 iPhone 通知（ANCS）」** 并确认授权（插件每次升级版本后都需重新确认一次，这是 nekodrop 的隐私保护机制）。
 
@@ -75,15 +77,14 @@
 
 ---
 
-## 开启邮箱及其他 App 验证码抓取
+## 切换转发模式 & 开启邮箱验证码
 
-如果你想同时抓取 **Gmail / Apple Mail / Outlook / QQ 邮箱 / 微信 / Telegram** 等应用推送的验证码：
+打开 nekodrop → **设置 → 插件**，展开本插件设置：
 
-1. 打开 nekodrop → **设置 → 插件**，展开本插件设置；
-2. 将 **「仅监听系统短信」**（`smsOnly`）切换为 **关闭**；
-3. 确保对应邮箱或 App 在 iPhone 上开启了通知推送，且通知预览里能看到验证码（不要折叠为“您有 1 封新邮件”）。
+- **转发所有 iPhone 通知到电脑**：将 **「转发模式」**（`forwardMode`）切换为 **「转发所有通知」**，即可把 iPhone 收到的所有新通知（微信、邮件、快递、日历等）推送到 Windows；若通知内含验证码，仍会自动提取复制并弹出胶囊。
+- **仅转发验证码，但包含邮箱 / 其他 App**：保持 **「转发模式」** 为 **「仅转发验证码」**，同时将 **「仅监听系统短信」**（`smsOnly`）切换为 **关闭**。
 
-> 关闭 `smsOnly` 后，插件会自动收紧非短信通知的匹配阈值（要求命中明确验证码关键词，忽略 `code:` / `code is` 等弱上下文），避免普通邮件误触发。
+> 请确保对应 App 在 iPhone 上开启了通知推送，且通知预览里能看到正文内容（不要折叠为“您有 1 封新消息”）。
 
 ---
 
@@ -91,10 +92,11 @@
 
 | 设置项 (`key`) | 默认值 | 说明 |
 | --- | --- | --- |
+| 转发模式 (`forwardMode`) | `otp_only`（仅转发验证码） | 可选 **仅转发验证码** 或 **转发所有通知**；后者将全部新通知转发到 Windows，含验证码时仍自动提取复制 |
 | 自动复制验证码 (`autoCopy`) | `true` | 识别后自动写入 Windows 剪贴板；关闭后仍可在胶囊中点击手动复制 |
 | 发送 Windows 提示通知 (`notifyOnOtp`) | `true` | 弹出轻量系统通知；如已使用 Neko Island 或状态栏胶囊，可按需关闭 |
 | 在本插件通知中隐藏验证码 (`maskInNotify`) | `false` | 通知正文仅显示「验证码已复制到剪贴板」，隐藏具体数字 |
-| 仅监听系统短信 (`smsOnly`) | `true` | 仅监听 `com.apple.MobileSMS`；关闭后支持邮箱、聊天软件等所有通知 |
+| 仅监听系统短信 (`smsOnly`) | `true` | 仅在「仅转发验证码」模式下生效；关闭后支持邮箱、聊天软件等所有应用的验证码 |
 | 验证码卡片显示秒数 (`displaySeconds`) | `45` | 范围 `10–180` 秒；到期后自动收起胶囊并从内存清除活跃验证码 |
 | iPhone 蓝牙地址 (`deviceAddress`) | `""` | 可选 `AA:BB:CC:DD:EE:FF`；填写后优先使用，留空则自动记住最近绑定设备 |
 
@@ -115,6 +117,11 @@
 
 ## 更新日志
 
+### v0.3.0
+- 新增 **「转发模式」** 设置（`forwardMode`），支持在 **「仅转发验证码」** 与 **「转发所有通知」** 之间切换。
+- 「转发所有通知」模式下支持将微信、QQ、邮件、日历、电话等全部 iPhone 新通知实时转发为 Windows 系统通知，包含常见应用友好中文名映射与防丢失短时排队；含验证码的通知仍自动提取复制并弹出灵动岛/状态栏胶囊。
+- 侧栏管理页连接状态卡片新增当前转发模式一行展示。
+
 ### v0.2.0
 - 精简原生侧栏管理页文案，移除连接状态、蓝牙状态、快捷操作及已记住设备下的冗长描述，界面更清爽聚焦。
 - 优化底部测试按钮文案为「测试验证码」，避免窄窗下文字截断。
@@ -128,8 +135,8 @@
 
 ## English Quick Guide
 
-1. Install `ancs-otp-0.2.0.nekoplugin` in **nekodrop → Settings → Store** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
+1. Install `ancs-otp-0.3.0.nekoplugin` in **nekodrop → Settings → Store** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
 2. Grant **Read iPhone notifications (ANCS)** under **Settings → Store → Installed**.
 3. Bind your iPhone either by connecting in the plugin sidebar scan list (after Windows Bluetooth pairing) or using **LightBlue** on iOS: connect to your PC, open Service `6E6B6472-616E-6373-6F74-7062696E6401` → Characteristic `6E6B6472-616E-6373-6F74-7062696E6402`, and **Write new value** `01` (Hex).
 4. On iPhone, enable **Settings → Bluetooth → ⓘ → Share System Notifications** and ensure **Settings → Notifications → Show Previews** is not `Never`.
-5. To capture email / IM verification codes (Gmail, Apple Mail, Outlook, etc.), turn off **Only listen to Messages (SMS)** (`smsOnly`) in plugin settings.
+5. In plugin settings, switch **Forwarding mode** (`forwardMode`) between **Verification codes only** (`otp_only`) and **All notifications** (`all_notifications`). In OTP-only mode, turn off **Only listen to Messages (SMS)** (`smsOnly`) to also capture email / IM codes.

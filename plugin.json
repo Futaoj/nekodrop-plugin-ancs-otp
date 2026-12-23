@@ -6,10 +6,10 @@
     "zh": "iPhone 短信验证码自动抓取（ANCS OTP）"
   },
   "description": {
-    "en": "Reads new SMS verification codes from a bound iPhone through Apple's ANCS notification service, copies the code, publishes a Neko Island capsule, and optionally sends a Windows notification. Notification text stays in memory only. Requires the separate ANCS grant and iPhone Share System Notifications.",
-    "zh": "通过 Apple ANCS 通知服务读取已绑定 iPhone 的新短信验证码，自动复制验证码，在状态栏/灵动岛发布验证码胶囊，并可按设置发送 Windows 提示通知。通知正文只保存在内存。需要单独开启 ANCS 授权，并在 iPhone 蓝牙详情页打开「共享系统通知」。"
+    "en": "Reads notifications from a bound iPhone through Apple's ANCS service. Supports verification-code-only mode (auto-copy + Neko Island capsule) or forwarding all notifications to Windows. Notification text stays in memory only. Requires the ANCS grant and iPhone Share System Notifications.",
+    "zh": "通过 Apple ANCS 服务读取已绑定 iPhone 的新通知，支持在「仅转发验证码」与「转发所有通知」模式间切换；识别验证码后自动复制并在状态栏/灵动岛显示胶囊。通知正文仅保存在内存。需要开启 ANCS 授权及 iPhone「共享系统通知」。"
   },
-  "version": "0.2.0",
+  "version": "0.3.0",
   "minNekodrop": "3.6.0",
   "kind": "integration",
   "category": "tool",
@@ -28,6 +28,35 @@
   ],
   "firewall": [],
   "settings": [
+    {
+      "key": "forwardMode",
+      "type": "choice",
+      "label": {
+        "en": "Forwarding mode",
+        "zh": "转发模式"
+      },
+      "hint": {
+        "en": "Verification codes only extracts and copies OTPs. All notifications forwards every new iPhone notification to Windows while still extracting OTPs automatically.",
+        "zh": "「仅转发验证码」只处理包含验证码的通知；「转发所有通知」会将 iPhone 收到的全部新通知推送到 Windows（含验证码时仍自动提取复制）。"
+      },
+      "default": "otp_only",
+      "options": [
+        {
+          "value": "otp_only",
+          "label": {
+            "en": "Verification codes only",
+            "zh": "仅转发验证码"
+          }
+        },
+        {
+          "value": "all_notifications",
+          "label": {
+            "en": "All notifications",
+            "zh": "转发所有通知"
+          }
+        }
+      ]
+    },
     {
       "key": "autoCopy",
       "type": "switch",
@@ -75,8 +104,8 @@
         "zh": "仅监听系统短信"
       },
       "hint": {
-        "en": "When on, only com.apple.MobileSMS is considered; on iPhone this bundle also carries iMessage, which ANCS cannot distinguish. When off, other apps must contain a stronger verification-code keyword.",
-        "zh": "开启时仅接受 com.apple.MobileSMS（iPhone 的 iMessage 也使用该 Bundle ID，ANCS 无法区分）。关闭后允许其他 App，但必须命中更强的验证码关键词。"
+        "en": "Only applies in Verification codes only mode. When on, only com.apple.MobileSMS is considered (including iMessage). When off, other apps are allowed if they contain a stronger verification-code keyword.",
+        "zh": "仅在「仅转发验证码」模式下生效。开启时仅接受 com.apple.MobileSMS（含 iMessage）；关闭后允许邮箱及其他 App，但须命中更强的验证码关键词。"
       },
       "default": true
     },

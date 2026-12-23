@@ -28,6 +28,7 @@ EXPECTED_PERMISSIONS = [
     "bluetooth", "ancs", "clipboard", "notify", "ui-bar", "ui-menu",
 ]
 REQUIRED_SETTINGS = {
+    "forwardMode": ("choice", "otp_only"),
     "autoCopy": ("switch", True),
     "notifyOnOtp": ("switch", True),
     "maskInNotify": ("switch", False),
@@ -142,6 +143,23 @@ def validate(path: Path) -> None:
                   f"setting {key}: default outside range")
         elif kind == "switch":
             check(isinstance(setting.get("default"), bool), f"setting {key}: switch default must be bool")
+        elif kind == "choice":
+            options = setting.get("options")
+            check(isinstance(options, list) and 1 <= len(options) <= 20,
+                  f"setting {key}: choice needs 1-20 options")
+            values: set[str] = set()
+            for option in options:
+                check(isinstance(option, dict), f"setting {key}: option must be an object")
+                val = option.get("value")
+                check(isinstance(val, str) and 1 <= len(val) <= 64 and val not in values,
+                      f"setting {key}: bad option value {val!r}")
+                values.add(val)
+                opt_labels = texts(option.get("label"), f"settings.{key}.options.{val}.label")
+                for language in ("en", "zh"):
+                    check(language in opt_labels, f"settings.{key}.options.{val}.label.{language} is required")
+            default = setting.get("default")
+            check(isinstance(default, str) and default in values,
+                  f"setting {key}: choice default {default!r} must match an option value")
         elif kind in {"text", "secret", "folder"}:
             default = setting.get("default", "")
             check(isinstance(default, str) and len(default) <= max_length,
@@ -155,6 +173,10 @@ def validate(path: Path) -> None:
         check(setting.get("default") == default
               and type(setting.get("default")) is type(default),
               f"setting {key}: default must be {default!r}")
+        if key == "forwardMode":
+            option_values = [opt["value"] for opt in setting.get("options", [])]
+            check(option_values == ["otp_only", "all_notifications"],
+                  "forwardMode options must be ['otp_only', 'all_notifications']")
         if key == "displaySeconds":
             check(setting.get("min") == 10 and setting.get("max") == 180,
                   "displaySeconds range must be 10-180")
