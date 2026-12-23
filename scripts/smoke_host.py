@@ -557,7 +557,7 @@ def run_all_notifications(exe: Path, data_dir: Path) -> None:
             }
         )
     host.pump_until(lambda: len(host.notifications) >= 1, "forwarded general notification")
-    assert host.notifications[-1]["title"] == "微信", host.notifications[-1]
+    assert host.notifications[-1]["title"] == "微信 · 张三", host.notifications[-1]
     assert host.notifications[-1]["text"] == "晚上一起吃饭吗？", host.notifications[-1]
     assert not host.clipboard, host.clipboard
     assert host.latest_bar()["visible"] is False, host.latest_bar()

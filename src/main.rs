@@ -337,18 +337,23 @@ fn friendly_app_name(app_id: &str) -> String {
 
 fn compose_general_notification(notification: &AncsNotification) -> (String, String) {
     let app = friendly_app_name(&notification.app_id);
-    let raw_title = ui::sanitize_text(&notification.title, 64);
-    let title = if !app.is_empty() {
-        ui::sanitize_text(&app, 64)
+    let raw_title = ui::sanitize_text(&notification.title, 48);
+    let title = if !raw_title.is_empty() && !app.is_empty() && !raw_title.eq_ignore_ascii_case(&app)
+    {
+        ui::sanitize_text(&format!("{app} · {raw_title}"), 64)
     } else if !raw_title.is_empty() {
-        raw_title
+        ui::sanitize_text(&raw_title, 64)
+    } else if !app.is_empty() {
+        ui::sanitize_text(&app, 64)
     } else {
         "iPhone 通知".to_string()
     };
 
+    let subtitle = ui::sanitize_text(&notification.subtitle, 120);
     let message = ui::sanitize_text(&notification.message, 256);
-    let subtitle = ui::sanitize_text(&notification.subtitle, 256);
-    let body = if !message.is_empty() {
+    let body = if !subtitle.is_empty() && !message.is_empty() {
+        ui::sanitize_text(&format!("{subtitle} · {message}"), 256)
+    } else if !message.is_empty() {
         message
     } else if !subtitle.is_empty() {
         subtitle
@@ -2362,42 +2367,56 @@ mod tests {
         };
         assert_eq!(
             compose_general_notification(&wechat),
-            ("微信".to_string(), "晚上一起吃饭吗？".to_string())
+            ("微信 · 张三".to_string(), "晚上一起吃饭吗？".to_string())
         );
 
         let lark = AncsNotification {
             uid: 2,
             app_id: "com.bytedance.ee.lark".into(),
             title: "Futaoj".into(),
-            subtitle: "群聊".into(),
+            subtitle: String::new(),
             message: "test".into(),
         };
         assert_eq!(
             compose_general_notification(&lark),
-            ("飞书".to_string(), "test".to_string())
+            ("飞书 · Futaoj".to_string(), "test".to_string())
         );
 
-        let empty_msg = AncsNotification {
+        let mail = AncsNotification {
             uid: 3,
+            app_id: "com.google.Gmail".into(),
+            title: "GitHub".into(),
+            subtitle: "PR Merged".into(),
+            message: "Your pull request was merged.".into(),
+        };
+        assert_eq!(
+            compose_general_notification(&mail),
+            (
+                "Gmail · GitHub".to_string(),
+                "PR Merged · Your pull request was merged.".to_string()
+            )
+        );
+
+        let same_title = AncsNotification {
+            uid: 4,
             app_id: "com.google.Gmail".into(),
             title: "Gmail".into(),
             subtitle: String::new(),
             message: String::new(),
         };
         assert_eq!(
-            compose_general_notification(&empty_msg),
+            compose_general_notification(&same_title),
             ("Gmail".to_string(), "收到一条新通知".to_string())
         );
 
         let long_msg = AncsNotification {
-            uid: 4,
+            uid: 5,
             app_id: "com.example.MyApp".into(),
             title: "标".repeat(80),
             subtitle: String::new(),
             message: "正".repeat(300),
         };
         let (title, body) = compose_general_notification(&long_msg);
-        assert_eq!(title, "MyApp");
         assert!(title.chars().count() <= 64);
         assert!(body.chars().count() <= 256);
     }

@@ -1,4 +1,9 @@
 /target/
+/dist/
 *.nekoplugin
+*.sha256
 state.json
 state.json.tmp
+settings.json
+settings.json.tmp
+__pycache__/
