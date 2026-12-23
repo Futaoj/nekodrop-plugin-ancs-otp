@@ -22,8 +22,6 @@ pub const ACTION_CONNECT_PREFIX: &str = "connect-";
 // Live setting actions handled directly on the plugin's standalone page.
 pub const ACTION_MODE_OTP: &str = "set_mode_otp";
 pub const ACTION_MODE_ALL: &str = "set_mode_all";
-pub const ACTION_SMS_ONLY_ON: &str = "set_sms_only_on";
-pub const ACTION_SMS_ONLY_OFF: &str = "set_sms_only_off";
 pub const ACTION_AUTO_COPY_ON: &str = "set_auto_copy_on";
 pub const ACTION_AUTO_COPY_OFF: &str = "set_auto_copy_off";
 pub const ACTION_NOTIFY_ON: &str = "set_notify_on";
@@ -53,7 +51,6 @@ pub struct PageModel {
     pub ancs_granted: bool,
     pub paused: bool,
     pub forward_all_notifications: bool,
-    pub sms_only: bool,
     pub auto_copy: bool,
     pub notify_on_otp: bool,
     pub mask_in_notify: bool,
@@ -82,7 +79,6 @@ impl Default for PageModel {
             ancs_granted: false,
             paused: false,
             forward_all_notifications: false,
-            sms_only: true,
             auto_copy: true,
             notify_on_otp: true,
             mask_in_notify: false,
@@ -298,7 +294,7 @@ fn connection_section(model: &PageModel) -> Value {
 
 fn forwarding_section(model: &PageModel) -> Value {
     json!({
-        "title": "转发与筛选",
+        "title": "转发模式",
         "rows": [
             segmented_row(
                 "转发信息模式",
@@ -308,15 +304,6 @@ fn forwarding_section(model: &PageModel) -> Value {
                 "全部通知",
                 model.forward_all_notifications,
                 false,
-            ),
-            segmented_row(
-                "仅监听系统短信",
-                ACTION_SMS_ONLY_ON,
-                "开启",
-                ACTION_SMS_ONLY_OFF,
-                "关闭",
-                !model.sms_only,
-                model.forward_all_notifications,
             )
         ]
     })
@@ -676,7 +663,7 @@ mod tests {
             titles,
             vec![
                 "连接状态",
-                "转发与筛选",
+                "转发模式",
                 "验证码与提醒",
                 "设备管理",
                 "附近的 Apple BLE 设备",
@@ -704,15 +691,16 @@ mod tests {
     }
 
     #[test]
-    fn page_reflects_all_notifications_mode_and_disables_sms_only() {
+    fn page_reflects_all_notifications_mode_with_single_forwarding_row() {
         let mut model = granted_model();
         model.forward_all_notifications = true;
         let page = page_payload(&model);
         validate_page_like_host(&page);
         let forward_rows = page["sections"][1]["rows"].as_array().unwrap();
+        assert_eq!(forward_rows.len(), 1);
         assert_eq!(forward_rows[0]["buttons"][0]["primary"], false);
         assert_eq!(forward_rows[0]["buttons"][1]["primary"], true);
-        assert_eq!(forward_rows[1]["disabled"], true);
+        assert!(!page.to_string().contains("仅监听系统短信"));
     }
 
     #[test]

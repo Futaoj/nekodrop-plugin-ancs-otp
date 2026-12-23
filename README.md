@@ -4,7 +4,7 @@
 
 - **Plugin ID**: `ancs-otp`
 - **Publisher**: `Futaoj`
-- **Version**: `0.4.1`
+- **Version**: `0.4.2`
 - **Repository**: [Futaoj/nekodrop-plugin-ancs-otp](https://github.com/Futaoj/nekodrop-plugin-ancs-otp)
 - **Requirements**: Windows 10 / 11（带蓝牙）、nekodrop `v3.6.0+`、iPhone（iOS）
 - **Sandbox Permissions**: `bluetooth`, `ancs`, `clipboard`, `notify`, `ui-bar`, `ui-menu`（**无 `lan` / `internet` / 文件读写权限**）
@@ -13,9 +13,9 @@
 
 ## 核心特性
 
-- **双转发模式自由切换（v0.3.0 新增）**
-  - **仅转发验证码（默认）**：仅在识别到验证码时自动复制并提醒；可配合「仅监听系统短信」开关选择只听短信，或同时监听 **Apple Mail、Gmail、Outlook、QQ 邮箱、微信、Telegram** 等应用的验证码。
-  - **转发所有通知**：将 iPhone 收到的全部新通知（微信、QQ、邮件、日历、快递、来电等）实时转发为 Windows 系统通知；遇到包含验证码的通知时，仍会自动提取、写入剪贴板并在灵动岛/状态栏展示胶囊。
+- **双转发模式自由切换**
+  - **仅验证码（默认）**：自动接收并提取短信、**Apple Mail、Gmail、Outlook、QQ 邮箱、微信、Telegram** 等全部应用通知中的验证码，自动复制并在灵动岛/状态栏展示胶囊；普通非验证码通知不打扰。
+  - **全部通知**：将 iPhone 收到的全部新通知（微信、QQ、邮件、日历、快递、来电等）实时转发为 Windows 系统通知；遇到包含验证码的通知时，仍会自动提取、写入剪贴板并在灵动岛/状态栏展示胶囊。
   - 内置短时队列排队发送，避免短时间连发多条消息时触发通知节流而丢失。
 - **高精度中英文识别，强抗误报**
   - 支持 4–8 位数字码、`123-456` / `123 456`、`G-123456` 及强语境 6 位混合码；
@@ -36,7 +36,7 @@
 
 1. **安装插件**
    - **从自定义商店源安装**：打开 nekodrop → **设置 → 商店 → 添加来源**，填入 `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` 后安装；
-   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.4.1.nekoplugin`，在 **设置 → 插件 → 从文件安装** 选择该文件，确认权限并完成安装。
+   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.4.2.nekoplugin`，在 **设置 → 插件 → 从文件安装** 选择该文件，确认权限并完成安装。
 2. **开启独立 ANCS 授权（必须）**
    - 打开 **设置 → 插件**，找到 **iPhone通知互联**，开启 **「读取 iPhone 通知（ANCS）」** 并确认授权（插件每次升级版本后都需重新确认一次，这是 nekodrop 的隐私保护机制）。
 
@@ -82,9 +82,8 @@
 所有配置项均集中在左侧栏独立的 **「iPhone通知互联」** 页面内，按功能分组排列，点击滑块即时生效、无需重启或重连蓝牙（「设置 → 插件」列表页不再堆叠冗长设置项）：
 
 - **连接状态**：查看连接与蓝牙状态、快捷重连或暂停抓取。
-- **转发与筛选**：
-  - **转发信息模式**：分段切换 **仅验证码 / 全部通知**。
-  - **仅监听系统短信**：「仅验证码」模式下关闭后可同时抓取邮箱及其他 App 验证码。
+- **转发模式**：
+  - **转发信息模式**：二选一直接切换 **仅验证码**（接收短信、邮箱及全部应用的验证码）或 **全部通知**（接收并转发全部新消息）。
 - **验证码与提醒**：
   - **自动复制验证码**、**发送 Windows 提示通知**、**在通知中隐藏验证码**、**验证码卡片显示时长**（支持自定义填写 `1~60 秒`）。
 - **设备管理 & 附近的 Apple BLE 设备**：解绑已记住的 iPhone、手动指定蓝牙地址或扫描连接附近设备。
@@ -107,6 +106,9 @@
 ---
 
 ## 更新日志
+
+### v0.4.2
+- 移除「仅监听系统短信」选项，精简为纯粹的二选一模式：**仅验证码**（接收短信、邮箱及全部应用中的验证码）或 **全部通知**（转发全部新消息）。
 
 ### v0.4.1
 - 优化独立设置页视觉：移除整行勾选底色，去除括弧附加描述，将 **转发信息模式** 改为同行双段切换（左 `仅验证码` / 右 `全部通知`）。
@@ -138,7 +140,7 @@
 
 ## English Quick Guide
 
-1. Install `ancs-otp-0.4.1.nekoplugin` in **nekodrop → Settings → Plugins** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
+1. Install `ancs-otp-0.4.2.nekoplugin` in **nekodrop → Settings → Plugins** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
 2. Grant **Read iPhone notifications (ANCS)** under **Settings → Plugins**.
 3. Open the standalone **iPhone Notification Sync** sidebar page to bind your iPhone and configure all grouped settings live (toggle **Forwarding mode** between OTP-only and All notifications, SMS-only filter, auto-copy, alerts, and card duration).
 4. On iPhone, enable **Settings → Bluetooth → ⓘ → Share System Notifications** and ensure **Settings → Notifications → Show Previews** is not `Never`.

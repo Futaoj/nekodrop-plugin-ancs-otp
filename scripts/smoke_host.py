@@ -230,7 +230,6 @@ def values(**overrides) -> dict:
         "autoCopy": True,
         "notifyOnOtp": True,
         "maskInNotify": False,
-        "smsOnly": True,
         "displaySeconds": 10,
         "deviceAddress": "",
     }
@@ -506,6 +505,7 @@ def run_all_notifications(exe: Path, data_dir: Path) -> None:
     assert "转发信息模式" in text(host.latest_page())
     assert "仅验证码" in text(host.latest_page())
     assert "全部通知" in text(host.latest_page())
+    assert "仅监听系统短信" not in text(host.latest_page())
 
     # Live-switch forwarding mode via segmented button and save custom 1~60s display duration.
     host.send(

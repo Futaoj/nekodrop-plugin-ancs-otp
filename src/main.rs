@@ -69,7 +69,6 @@ struct Settings {
     auto_copy: bool,
     notify_on_otp: bool,
     mask_in_notify: bool,
-    sms_only: bool,
     display_seconds: u64,
     device_address: String,
 }
@@ -81,7 +80,6 @@ impl Default for Settings {
             auto_copy: true,
             notify_on_otp: true,
             mask_in_notify: false,
-            sms_only: true,
             display_seconds: 45,
             device_address: String::new(),
         }
@@ -112,10 +110,6 @@ impl Settings {
                 .get("maskInNotify")
                 .and_then(Value::as_bool)
                 .unwrap_or(defaults.mask_in_notify),
-            sms_only: values
-                .get("smsOnly")
-                .and_then(Value::as_bool)
-                .unwrap_or(defaults.sms_only),
             display_seconds,
             device_address: values
                 .get("deviceAddress")
@@ -134,7 +128,6 @@ impl Settings {
             "autoCopy": self.auto_copy,
             "notifyOnOtp": self.notify_on_otp,
             "maskInNotify": self.mask_in_notify,
-            "smsOnly": self.sms_only,
             "displaySeconds": self.display_seconds,
             "deviceAddress": ui::sanitize_text(&self.device_address, 32),
         })
@@ -1172,11 +1165,8 @@ impl Engine {
     }
 
     fn process_notification(&mut self, notification: &AncsNotification) {
-        let sms_only = match self.settings.forward_mode {
-            ForwardMode::OtpOnly => self.settings.sms_only,
-            ForwardMode::AllNotifications => false,
-        };
-        if let Some(matched) = otp::extract_otp(notification, sms_only) {
+        let is_sms = notification.app_id == SMS_APP_ID;
+        if let Some(matched) = otp::extract_otp(notification, is_sms) {
             let len = matched.code.chars().count();
             if !self
                 .dedup
@@ -1611,8 +1601,6 @@ impl Engine {
             ui::ACTION_TEST_OTP => self.test_otp(),
             ui::ACTION_MODE_OTP => self.set_forward_mode(false),
             ui::ACTION_MODE_ALL => self.set_forward_mode(true),
-            ui::ACTION_SMS_ONLY_ON => self.set_sms_only(true),
-            ui::ACTION_SMS_ONLY_OFF => self.set_sms_only(false),
             ui::ACTION_AUTO_COPY_ON => self.set_auto_copy(true),
             ui::ACTION_AUTO_COPY_OFF => self.set_auto_copy(false),
             ui::ACTION_NOTIFY_ON => self.set_notify_on_otp(true),
@@ -1675,17 +1663,6 @@ impl Engine {
         } else {
             "ancs: forward mode set to otp_only"
         });
-        self.refresh_page(true);
-    }
-
-    fn set_sms_only(&mut self, next: bool) {
-        self.settings.sms_only = next;
-        self.persist_settings();
-        self.feedback = if next {
-            "已开启：仅监听系统短信".to_string()
-        } else {
-            "已关闭：允许监听邮箱及其他应用验证码".to_string()
-        };
         self.refresh_page(true);
     }
 
@@ -2084,7 +2061,6 @@ impl Engine {
             ancs_granted: self.ancs_granted,
             paused: self.paused,
             forward_all_notifications: self.settings.forward_mode == ForwardMode::AllNotifications,
-            sms_only: self.settings.sms_only,
             auto_copy: self.settings.auto_copy,
             notify_on_otp: self.settings.notify_on_otp,
             mask_in_notify: self.settings.mask_in_notify,
@@ -2343,7 +2319,6 @@ mod tests {
         assert!(defaults.auto_copy);
         assert!(defaults.notify_on_otp);
         assert!(!defaults.mask_in_notify);
-        assert!(defaults.sms_only);
         assert_eq!(defaults.display_seconds, 45);
         assert_eq!(defaults.device_address, "");
 
@@ -2352,7 +2327,6 @@ mod tests {
             "autoCopy": false,
             "notifyOnOtp": false,
             "maskInNotify": true,
-            "smsOnly": false,
             "displaySeconds": 999,
             "deviceAddress": " aa:bb:cc:dd:ee:ff "
         }));
@@ -2360,7 +2334,6 @@ mod tests {
         assert!(!custom.auto_copy);
         assert!(!custom.notify_on_otp);
         assert!(custom.mask_in_notify);
-        assert!(!custom.sms_only);
         assert_eq!(custom.display_seconds, 60);
         assert_eq!(custom.device_address, "aa:bb:cc:dd:ee:ff");
         assert_eq!(
@@ -2515,7 +2488,6 @@ mod tests {
             auto_copy: false,
             notify_on_otp: true,
             mask_in_notify: true,
-            sms_only: false,
             display_seconds: 30,
             device_address: "AA:BB:CC:DD:EE:FF".into(),
         };
@@ -2530,7 +2502,6 @@ mod tests {
         assert!(!loaded.auto_copy);
         assert!(loaded.notify_on_otp);
         assert!(loaded.mask_in_notify);
-        assert!(!loaded.sms_only);
         assert_eq!(loaded.display_seconds, 30);
         assert_eq!(loaded.device_address, "AA:BB:CC:DD:EE:FF");
         let _ = fs::remove_dir_all(&temp);
