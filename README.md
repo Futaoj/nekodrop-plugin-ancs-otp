@@ -4,7 +4,7 @@
 
 - **Plugin ID**: `ancs-otp`
 - **Publisher**: `Futaoj`
-- **Version**: `0.4.2`
+- **Version**: `0.4.3`
 - **Repository**: [Futaoj/nekodrop-plugin-ancs-otp](https://github.com/Futaoj/nekodrop-plugin-ancs-otp)
 - **Requirements**: Windows 10 / 11（带蓝牙）、nekodrop `v3.6.0+`、iPhone（iOS）
 - **Sandbox Permissions**: `bluetooth`, `ancs`, `clipboard`, `notify`, `ui-bar`, `ui-menu`（**无 `lan` / `internet` / 文件读写权限**）
@@ -36,7 +36,7 @@
 
 1. **安装插件**
    - **从自定义商店源安装**：打开 nekodrop → **设置 → 商店 → 添加来源**，填入 `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` 后安装；
-   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.4.2.nekoplugin`，在 **设置 → 插件 → 从文件安装** 选择该文件，确认权限并完成安装。
+   - **从本地文件安装**：在 [Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载 `ancs-otp-0.4.3.nekoplugin`，在 **设置 → 插件 → 从文件安装** 选择该文件，确认权限并完成安装。
 2. **开启独立 ANCS 授权（必须）**
    - 打开 **设置 → 插件**，找到 **iPhone通知互联**，开启 **「读取 iPhone 通知（ANCS）」** 并确认授权（插件每次升级版本后都需重新确认一次，这是 nekodrop 的隐私保护机制）。
 
@@ -107,6 +107,9 @@
 
 ## 更新日志
 
+### v0.4.3
+- 精简全部通知模式的 Windows 弹窗格式：标题仅显示应用名（如「飞书」「微信」），正文仅显示消息内容。
+
 ### v0.4.2
 - 移除「仅监听系统短信」选项，精简为纯粹的二选一模式：**仅验证码**（接收短信、邮箱及全部应用中的验证码）或 **全部通知**（转发全部新消息）。
 
@@ -140,7 +143,7 @@
 
 ## English Quick Guide
 
-1. Install `ancs-otp-0.4.2.nekoplugin` in **nekodrop → Settings → Plugins** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
+1. Install `ancs-otp-0.4.3.nekoplugin` in **nekodrop → Settings → Plugins** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` as a Store source).
 2. Grant **Read iPhone notifications (ANCS)** under **Settings → Plugins**.
 3. Open the standalone **iPhone Notification Sync** sidebar page to bind your iPhone and configure all grouped settings live (toggle **Forwarding mode** between OTP-only and All notifications, SMS-only filter, auto-copy, alerts, and card duration).
 4. On iPhone, enable **Settings → Bluetooth → ⓘ → Share System Notifications** and ensure **Settings → Notifications → Show Previews** is not `Never`.
