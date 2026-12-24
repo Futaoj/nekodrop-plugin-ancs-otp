@@ -33,6 +33,8 @@ pub const ACTION_SAVE_DISPLAY_SECONDS: &str = "save_display_seconds";
 pub const FIELD_DEVICE_ADDRESS: &str = "device_address";
 pub const ACTION_SAVE_DEVICE_ADDRESS: &str = "save_device_address";
 pub const ACTION_CLEAR_DEVICE_ADDRESS: &str = "clear_device_address";
+pub const ACTION_CLEAR_HISTORY: &str = "clear_history";
+pub const ACTION_COPY_HISTORY_PREFIX: &str = "copy_hist_";
 
 pub const BAR_PERMISSION_MISSING: &str =
     "未开启「读取 iPhone 通知（ANCS）」授权 · 前往「设置 → 插件」开启";
@@ -44,6 +46,14 @@ pub struct NearbyView {
     pub name: String,
     pub rssi: i16,
     pub address_type: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct HistoryView {
+    pub id: u64,
+    pub time: String,
+    pub summary: String,
+    pub is_otp: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -68,6 +78,7 @@ pub struct PageModel {
     pub waiting_retry_seconds: Option<u64>,
     pub scanning: bool,
     pub nearby: Vec<NearbyView>,
+    pub history: Vec<HistoryView>,
     pub saved_address: Option<String>,
     pub saved_alias: Option<String>,
     pub feedback: String,
@@ -96,6 +107,7 @@ impl Default for PageModel {
             waiting_retry_seconds: None,
             scanning: false,
             nearby: Vec::new(),
+            history: Vec::new(),
             saved_address: None,
             saved_alias: None,
             feedback: String::new(),
@@ -149,6 +161,17 @@ pub fn address_from_connect_action(action_id: &str) -> Option<String> {
         &upper[8..10],
         &upper[10..12]
     ))
+}
+
+pub fn history_copy_action_id(id: u64) -> String {
+    format!("{ACTION_COPY_HISTORY_PREFIX}{id}")
+}
+
+pub fn history_id_from_copy_action(action_id: &str) -> Option<u64> {
+    action_id
+        .strip_prefix(ACTION_COPY_HISTORY_PREFIX)?
+        .parse::<u64>()
+        .ok()
 }
 
 /// Builds the OTP capsule exactly as the Neko Island forward contract expects.
@@ -448,6 +471,38 @@ fn nearby_section(model: &PageModel) -> Value {
     json!({"title": "附近的 Apple BLE 设备", "rows": rows})
 }
 
+fn history_section(model: &PageModel) -> Value {
+    let mut rows: Vec<Value> = Vec::new();
+    if model.history.is_empty() {
+        rows.push(json!({
+            "title": "暂无历史记录（仅存内存，退出自动清除）"
+        }));
+    } else {
+        rows.push(json!({
+            "title": format!("最近 {} 条记录（仅存内存）", model.history.len()),
+            "buttons": [{
+                "id": ACTION_CLEAR_HISTORY,
+                "label": "清空记录"
+            }]
+        }));
+        for entry in model.history.iter().take(20) {
+            let line = sanitize_text(&format!("{} · {}", entry.time, entry.summary), 90);
+            let mut button = json!({
+                "id": history_copy_action_id(entry.id),
+                "label": "复制"
+            });
+            if entry.is_otp {
+                button["primary"] = json!(true);
+            }
+            rows.push(json!({
+                "title": line,
+                "buttons": [button]
+            }));
+        }
+    }
+    json!({"title": "历史记录", "rows": rows})
+}
+
 fn steps_section() -> Value {
     json!({
         "title": "首次连接步骤",
@@ -471,6 +526,7 @@ pub fn page_payload(model: &PageModel) -> Value {
         sections.push(connection_section(model));
         sections.push(forwarding_section(model));
         sections.push(otp_alerts_section(model));
+        sections.push(history_section(model));
         sections.push(device_management_section(model));
         sections.push(nearby_section(model));
         sections.push(steps_section());
@@ -485,6 +541,7 @@ pub fn page_payload(model: &PageModel) -> Value {
         }));
         sections.push(forwarding_section(model));
         sections.push(otp_alerts_section(model));
+        sections.push(history_section(model));
         sections.push(steps_section());
     }
 
@@ -665,6 +722,7 @@ mod tests {
                 "连接状态",
                 "转发模式",
                 "验证码与提醒",
+                "历史记录",
                 "设备管理",
                 "附近的 Apple BLE 设备",
                 "首次连接步骤",
@@ -735,7 +793,7 @@ mod tests {
         model.nearby[0].name = "非常非常非常非常非常非常非常非常非常非常长的设备名称".into();
         let page = page_payload(&model);
         validate_page_like_host(&page);
-        let rows = page["sections"][4]["rows"].as_array().unwrap();
+        let rows = page["sections"][5]["rows"].as_array().unwrap();
         let connect_buttons = rows
             .iter()
             .filter_map(|row| row["buttons"].as_array())
@@ -743,6 +801,36 @@ mod tests {
             .filter(|button| button["id"].as_str().unwrap_or("").starts_with("connect-"))
             .count();
         assert_eq!(connect_buttons, 5);
+    }
+
+    #[test]
+    fn history_section_renders_entries_and_copy_clear_controls() {
+        let mut model = granted_model();
+        model.history = vec![
+            HistoryView {
+                id: 12,
+                time: "12:45:01".into(),
+                summary: "验证码 492013 · 【招商银行】".into(),
+                is_otp: true,
+            },
+            HistoryView {
+                id: 11,
+                time: "12:44:20".into(),
+                summary: "飞书 · Futaoj · test".into(),
+                is_otp: false,
+            },
+        ];
+        let page = page_payload(&model);
+        validate_page_like_host(&page);
+        let history_rows = page["sections"][3]["rows"].as_array().unwrap();
+        assert_eq!(history_rows.len(), 3);
+        assert_eq!(history_rows[0]["buttons"][0]["id"], ACTION_CLEAR_HISTORY);
+        assert_eq!(history_rows[1]["buttons"][0]["id"], "copy_hist_12");
+        assert_eq!(history_rows[1]["buttons"][0]["primary"], true);
+        assert_eq!(history_rows[2]["buttons"][0]["id"], "copy_hist_11");
+        assert!(history_rows[2]["buttons"][0].get("primary").is_none());
+        assert_eq!(history_id_from_copy_action("copy_hist_12"), Some(12));
+        assert_eq!(history_id_from_copy_action("copy_hist_abc"), None);
     }
 
     #[test]

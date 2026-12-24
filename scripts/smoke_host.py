@@ -593,8 +593,30 @@ def run_all_notifications(exe: Path, data_dir: Path) -> None:
     assert host.latest_bar()["visible"] is True
     assert "847291" in host.latest_bar()["text"]
     host.pump_for(0.4)
+
+    # 3. Verify in-memory history records both items, supports copy, and clears cleanly.
+    page_text = text(host.latest_page())
+    assert "最近 2 条记录（仅存内存）" in page_text, page_text
+    assert "copy_hist_2" in page_text and "copy_hist_1" in page_text, page_text
+    assert "验证码 847291" in page_text and "微信 · 张三" in page_text, page_text
+
+    before_clip = len(host.clipboard)
+    host.send({"do": "ui_action", "source": "page", "id": "copy_hist_1"})
+    host.pump_until(
+        lambda: len(host.clipboard) > before_clip
+        and host.clipboard[-1] == "晚上一起吃饭吗？",
+        "copy general notification from history",
+    )
+
+    host.send({"do": "ui_action", "source": "page", "id": "clear_history"})
+    host.pump_until(
+        lambda: "暂无历史记录" in text(host.latest_page()),
+        "history cleared",
+    )
+
     logs = host.stderr_text()
     assert "ancs: notification forwarded" in logs, logs
+    assert "ancs: history cleared" in logs, logs
     for forbidden in ("张三", "晚上一起吃饭吗", "847291"):
         assert forbidden not in logs, f"private content leaked: {forbidden!r}"
     assert host.shutdown() == 0

@@ -36,6 +36,7 @@ const MIN_DISPLAY_SECONDS: u64 = 1;
 const MAX_DISPLAY_SECONDS: u64 = 60;
 const MAX_QUEUED_NOTIFICATIONS: usize = 8;
 const MAX_NEARBY_DEVICES: usize = 256;
+const MAX_HISTORY_ENTRIES: usize = 20;
 const STATE_FILE: &str = "state.json";
 const STATE_TMP_FILE: &str = "state.json.tmp";
 const SETTINGS_FILE: &str = "settings.json";
@@ -372,6 +373,62 @@ struct PendingNotice {
     expires_at: Instant,
 }
 
+/// In-memory-only session history item. Never serialized to disk or logs.
+#[derive(Debug, Clone)]
+struct HistoryEntry {
+    id: u64,
+    time: String,
+    summary: String,
+    copy_text: String,
+    is_otp: bool,
+}
+
+#[cfg(windows)]
+fn format_local_hms() -> String {
+    #[repr(C)]
+    struct SystemTimeWin {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    extern "system" {
+        fn GetLocalTime(lp_system_time: *mut SystemTimeWin);
+    }
+    let mut st = SystemTimeWin {
+        year: 0,
+        month: 0,
+        day_of_week: 0,
+        day: 0,
+        hour: 0,
+        minute: 0,
+        second: 0,
+        milliseconds: 0,
+    };
+    unsafe {
+        GetLocalTime(&mut st);
+    }
+    format!("{:02}:{:02}:{:02}", st.hour, st.minute, st.second)
+}
+
+#[cfg(not(windows))]
+fn format_local_hms() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() % 86_400)
+        .unwrap_or(0);
+    format!(
+        "{:02}:{:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60,
+        secs % 60
+    )
+}
+
 #[derive(Debug, Clone)]
 struct BleTarget {
     address: String,
@@ -452,6 +509,8 @@ struct Engine {
     query_queue: VecDeque<QueuedNotification>,
     assembler: DataSourceAssembler,
     active: Option<ActiveOtp>,
+    history: VecDeque<HistoryEntry>,
+    next_history_id: u64,
     dedup: OtpDeduplicator,
     retry_at: Option<Instant>,
     retry_backoff: usize,
@@ -505,6 +564,8 @@ impl Engine {
             query_queue: VecDeque::new(),
             assembler: DataSourceAssembler::new(),
             active: None,
+            history: VecDeque::new(),
+            next_history_id: 1,
             dedup: OtpDeduplicator::new(),
             retry_at: None,
             retry_backoff: 0,
@@ -1186,6 +1247,22 @@ impl Engine {
         }
     }
 
+    fn push_history(&mut self, summary: String, copy_text: String, is_otp: bool) {
+        let id = self.next_history_id;
+        self.next_history_id = self.next_history_id.saturating_add(1);
+        let entry = HistoryEntry {
+            id,
+            time: format_local_hms(),
+            summary: ui::sanitize_text(&summary, 80),
+            copy_text,
+            is_otp,
+        };
+        self.history.push_front(entry);
+        while self.history.len() > MAX_HISTORY_ENTRIES {
+            self.history.pop_back();
+        }
+    }
+
     fn activate_match(&mut self, matched: OtpMatch) {
         let auto_copy = self.settings.auto_copy;
         let copied = if auto_copy {
@@ -1200,6 +1277,11 @@ impl Engine {
             copied,
             expires_at,
         });
+        self.push_history(
+            format!("验证码 {} · {}", matched.code, matched.sender),
+            matched.code.clone(),
+            true,
+        );
         self.feedback = if copied {
             "验证码已复制到剪贴板".to_string()
         } else if auto_copy {
@@ -1250,10 +1332,12 @@ impl Engine {
     }
 
     fn forward_general_notification(&mut self, notification: &AncsNotification) {
+        let (title, body) = compose_general_notification(notification);
+        self.push_history(format!("{title} · {body}"), body.clone(), false);
+        self.refresh_page(true);
         if !self.notify_available {
             return;
         }
-        let (title, body) = compose_general_notification(notification);
         self.send_or_queue_notice(title, body, "ancs: notification forwarded", false);
     }
 
@@ -1610,6 +1694,10 @@ impl Engine {
             ui::ACTION_SAVE_DISPLAY_SECONDS => self.save_display_seconds(message),
             ui::ACTION_SAVE_DEVICE_ADDRESS => self.save_manual_device_address(message),
             ui::ACTION_CLEAR_DEVICE_ADDRESS => self.clear_manual_device_address(),
+            ui::ACTION_CLEAR_HISTORY => self.clear_history(),
+            other if other.starts_with(ui::ACTION_COPY_HISTORY_PREFIX) => {
+                self.copy_history_from_action(other)
+            }
             other if other.starts_with(ui::ACTION_CONNECT_PREFIX) => {
                 self.connect_from_action(other)
             }
@@ -1770,6 +1858,43 @@ impl Engine {
         self.sync_manual_device_address();
         self.persist_settings();
         self.feedback = "已清除手动指定的蓝牙地址".to_string();
+        self.refresh_page(true);
+    }
+
+    fn clear_history(&mut self) {
+        self.history.clear();
+        self.feedback = "已清空历史记录".to_string();
+        self.log("ancs: history cleared");
+        self.refresh_page(true);
+    }
+
+    fn copy_history_from_action(&mut self, action_id: &str) {
+        let Some(id) = ui::history_id_from_copy_action(action_id) else {
+            return;
+        };
+        let Some((copy_text, is_otp)) = self
+            .history
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| (entry.copy_text.clone(), entry.is_otp))
+        else {
+            self.feedback = "该条历史记录已不存在".to_string();
+            self.refresh_page(true);
+            return;
+        };
+        if self.write_clipboard(&copy_text) {
+            self.feedback = if is_otp {
+                "已复制历史验证码".to_string()
+            } else {
+                "已复制历史通知内容".to_string()
+            };
+            self.log(&format!(
+                "ancs: history item copied (len={})",
+                copy_text.chars().count()
+            ));
+        } else {
+            self.feedback = "复制失败：剪贴板权限不可用".to_string();
+        }
         self.refresh_page(true);
     }
 
@@ -2057,6 +2182,16 @@ impl Engine {
         } else {
             None
         };
+        let history: Vec<ui::HistoryView> = self
+            .history
+            .iter()
+            .map(|entry| ui::HistoryView {
+                id: entry.id,
+                time: entry.time.clone(),
+                summary: entry.summary.clone(),
+                is_otp: entry.is_otp,
+            })
+            .collect();
         ui::PageModel {
             ancs_granted: self.ancs_granted,
             paused: self.paused,
@@ -2078,6 +2213,7 @@ impl Engine {
             waiting_retry_seconds,
             scanning: self.scanning,
             nearby,
+            history,
             saved_address: self.stored.device_address.clone(),
             saved_alias: self.stored.device_alias.clone(),
             feedback: self.feedback.clone(),
@@ -2130,6 +2266,7 @@ impl Engine {
     fn shutdown(&mut self) {
         self.clear_pending_queries();
         self.pending_notices.clear();
+        self.history.clear();
         self.active = None;
         self.phase = Phase::Disconnected;
         if self.scanning {
@@ -2594,5 +2731,18 @@ mod tests {
         // The real process argument parser is exercised by the host. This
         // helper-level assertion only locks the accepted spellings.
         assert_eq!("--data=foo".strip_prefix("--data="), Some("foo"));
+    }
+
+    #[test]
+    fn local_hms_has_valid_eight_char_format() {
+        let hms = format_local_hms();
+        let bytes = hms.as_bytes();
+        assert_eq!(bytes.len(), 8, "unexpected timestamp {hms:?}");
+        assert_eq!(bytes[2], b':');
+        assert_eq!(bytes[5], b':');
+        let h: u8 = hms[0..2].parse().unwrap();
+        let m: u8 = hms[3..5].parse().unwrap();
+        let s: u8 = hms[6..8].parse().unwrap();
+        assert!(h < 24 && m < 60 && s < 60);
     }
 }

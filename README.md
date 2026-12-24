@@ -4,7 +4,7 @@
 
 - **Plugin ID**: `ancs-otp`
 - **Publisher**: `Futaoj`
-- **Version**: `0.4.4`
+- **Version**: `0.5.0`
 - **Repository**: [Futaoj/nekodrop-plugin-ancs-otp](https://github.com/Futaoj/nekodrop-plugin-ancs-otp)
 - **Requirements**: Windows 10 / 11（带蓝牙）、nekodrop `v3.6.0+`、iPhone（iOS）
 - **Sandbox Permissions**: `bluetooth`, `ancs`, `clipboard`, `notify`, `ui-bar`, `ui-menu`（**无 `lan` / `internet` / 文件读写权限**）
@@ -23,6 +23,8 @@
   - 同一验证码 60 秒内自动去重，不反复弹窗。
 - **独立插件页管理全部设置，即时生效**
   - 所有配置项分组集中在左侧栏独立的 **「iPhone通知互联」** 页面中，切换模式、开关提醒、自定义 `1~60 秒` 卡片显示时长均即时生效，无需重启或断开蓝牙。
+- **会话级历史记录（仅存内存）**
+  - 独立页面内置 **「历史记录」** 卡片，按时间倒序保留最近 20 条验证码与通知记录，每条均支持一键 **「复制」**，也支持随时 **「清空记录」**；所有记录仅保存在内存，退出插件立即清除、绝不落盘。
 - **严格隐私与最小权限**
   - 插件运行在 Windows **AppContainer 沙箱**中，**无任何网络权限**；
   - 原始短信/通知正文与验证码**仅在内存中短暂存活**，到期自动清除，绝不落盘、绝不写入日志；
@@ -39,7 +41,7 @@
 - **方式一（推荐 · 商店源安装）**：打开 nekodrop → 左侧栏 **商店** → 在 **模块来源** 输入框填入仓库地址：
   `https://github.com/Futaoj/nekodrop-plugin-ancs-otp`
   点击 **添加**，随后在商店列表中找到 **「iPhone通知互联」** 点击安装。
-- **方式二（本地文件安装）**：前往 [GitHub Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载最新的 `ancs-otp-0.4.4.nekoplugin`，打开 nekodrop → 左侧栏 **商店** → 点击右上角 **从文件安装...** 选择该文件完成安装。
+- **方式二（本地文件安装）**：前往 [GitHub Releases](https://github.com/Futaoj/nekodrop-plugin-ancs-otp/releases) 下载最新的 `ancs-otp-0.5.0.nekoplugin`，打开 nekodrop → 左侧栏 **商店** → 点击右上角 **从文件安装...** 选择该文件完成安装。
 
 <p><img src="docs/images/01_store_source.png" width="560" alt="nekodrop 商店页面：添加模块来源或从文件安装" /></p>
 
@@ -154,7 +156,11 @@
 - **在通知中隐藏验证码**：开启后插件发出的通知正文隐藏具体数字（适合投屏或多人共屏场景）。
 - **验证码卡片显示时长（1~60 秒）**：自由填写秒数后点 **「保存时长」**；倒计时结束后自动收起卡片并从内存彻底清除验证码。
 
-### 3. 快捷测试与实际效果
+### 3. 历史记录（仅存内存）
+- 独立页面中的 **「历史记录」** 卡片会按时间倒序展示本次会话收到的最近 20 条验证码与通知记录（格式为 `HH:MM:SS · 内容`）。
+- 每条记录右侧提供一键 **「复制」**（验证码记录复制验证码数字，普通通知记录复制消息正文），顶部支持一键 **「清空记录」**；退出 nekodrop 后内存记录自动清除，不会写入硬盘。
+
+### 4. 快捷测试与实际效果
 - 页面右下角点击 **「测试验证码」**，无需真发短信即可立刻验证剪贴板写入、状态栏胶囊与通知弹窗是否正常；托盘右键菜单还支持随时 **「复制最近验证码 / 重新连接 iPhone / 暂停自动抓取」**。
 
 <p><img src="docs/images/13_otp_capsule.png" width="440" alt="主面板顶部状态栏弹出验证码快捷卡片，支持一键重新复制或关闭" /></p>
@@ -177,6 +183,9 @@
 ---
 
 ## 更新日志
+
+### v0.5.0
+- 新增 **「历史记录」** 功能：在独立插件页按时间倒序展示最近 20 条验证码与通知记录，支持逐条一键 **「复制」** 与一键 **「清空记录」**；记录仅存于内存、退出自动清除、绝不落盘或写日志。
 
 ### v0.4.4
 - 恢复「全部通知」模式下 Windows 通知标题中的联系人/发件人显示（如 `飞书 · Futaoj`、`微信 · 张三`）。
@@ -211,7 +220,7 @@
 
 ## English Quick Guide
 
-1. Install `ancs-otp-0.4.4.nekoplugin` in **nekodrop → Store → Install from file...** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` under **Store → Sources**).
+1. Install `ancs-otp-0.5.0.nekoplugin` in **nekodrop → Store → Install from file...** (or add `https://github.com/Futaoj/nekodrop-plugin-ancs-otp` under **Store → Sources**).
 2. Enable **Read iPhone notifications (ANCS)** under **Plugins → Tools → iPhone Notification Sync**.
 3. Bind your iPhone in the standalone **iPhone Notification Sync** page — when surrounded by many Apple devices, use **LightBlue** on iOS (`Devices` → search your PC name → `Connect` → allow pairing & notifications → scroll to Service `6E6B6472-616E-6373-6F74-7062696E6401` → Characteristic `6E6B6472-616E-6373-6F74-7062696E6402` → `Write new value` → `Hex` `01` → `Send`).
 4. On iPhone, enable **Settings → Bluetooth → ⓘ → Share System Notifications** and set **Settings → Notifications → Show Previews** to **Always** or **When Unlocked** (not **Never**).
