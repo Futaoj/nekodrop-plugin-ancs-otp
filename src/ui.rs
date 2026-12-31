@@ -6,6 +6,38 @@
 
 use serde_json::{json, Value};
 
+/// Older hosts omit the locale. Keep the original Chinese UI in that case.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Language {
+    #[default]
+    Chinese,
+    English,
+}
+
+impl Language {
+    pub fn from_locale(locale: Option<&str>) -> Self {
+        match locale {
+            None | Some("") => Self::Chinese,
+            Some(code)
+                if code
+                    .split(['-', '_'])
+                    .next()
+                    .is_some_and(|s| s.eq_ignore_ascii_case("zh")) =>
+            {
+                Self::Chinese
+            }
+            _ => Self::English,
+        }
+    }
+
+    pub fn text(self, zh: &'static str, en: &'static str) -> &'static str {
+        match self {
+            Self::Chinese => zh,
+            Self::English => en,
+        }
+    }
+}
+
 pub const BIND_SERVICE_UUID: &str = "6e6b6472-616e-6373-6f74-7062696e6401";
 pub const BIND_CHARACTERISTIC_UUID: &str = "6e6b6472-616e-6373-6f74-7062696e6402";
 
@@ -58,6 +90,7 @@ pub struct HistoryView {
 
 #[derive(Debug, Clone)]
 pub struct PageModel {
+    pub language: Language,
     pub ancs_granted: bool,
     pub paused: bool,
     pub forward_all_notifications: bool,
@@ -87,6 +120,7 @@ pub struct PageModel {
 impl Default for PageModel {
     fn default() -> Self {
         Self {
+            language: Language::default(),
             ancs_granted: false,
             paused: false,
             forward_all_notifications: false,
@@ -175,34 +209,34 @@ pub fn history_id_from_copy_action(action_id: &str) -> Option<u64> {
 }
 
 /// Builds the OTP capsule exactly as the Neko Island forward contract expects.
-pub fn otp_bar_payload(code: &str, copied: bool, sender: &str) -> Value {
-    let text = crate::otp::format_otp_bar(code, copied, sender);
+pub fn otp_bar_payload(lang: Language, code: &str, copied: bool, sender: &str) -> Value {
+    let text = crate::otp::format_otp_bar(lang, code, copied, sender);
     json!({
         "visible": true,
         "tone": "ok",
         "text": text,
         "actions": [
-            {"id": ACTION_COPY_OTP, "label": "复制验证码", "primary": true},
-            {"id": ACTION_DISMISS_OTP, "label": "关闭"}
+            {"id": ACTION_COPY_OTP, "label": lang.text("复制验证码", "Copy code"), "primary": true},
+            {"id": ACTION_DISMISS_OTP, "label": lang.text("关闭", "Dismiss")}
         ]
     })
 }
 
-pub fn permission_bar_payload() -> Value {
+pub fn permission_bar_payload(lang: Language) -> Value {
     json!({
         "visible": true,
         "tone": "warn",
-        "text": BAR_PERMISSION_MISSING,
+        "text": lang.text(BAR_PERMISSION_MISSING, "Allow iPhone notifications (ANCS) in Settings → Plugins"),
         "actions": []
     })
 }
 
-pub fn paused_bar_payload() -> Value {
+pub fn paused_bar_payload(lang: Language) -> Value {
     json!({
         "visible": true,
         "tone": "warn",
-        "text": BAR_PAUSED,
-        "actions": [{"id": ACTION_TOGGLE_PAUSE, "label": "恢复抓取", "primary": true}]
+        "text": lang.text(BAR_PAUSED, "Paused · Resume from the tray or plugin page"),
+        "actions": [{"id": ACTION_TOGGLE_PAUSE, "label": lang.text("恢复抓取", "Resume"), "primary": true}]
     })
 }
 
@@ -210,18 +244,18 @@ pub fn hidden_bar_payload() -> Value {
     json!({"visible": false})
 }
 
-pub fn menu_payload(has_active_code: bool, paused: bool) -> Value {
+pub fn menu_payload(lang: Language, has_active_code: bool, paused: bool) -> Value {
     json!({
         "tray": [
             {
                 "id": ACTION_COPY_LAST,
-                "label": "复制最近验证码",
+                "label": lang.text("复制最近验证码", "Copy last code"),
                 "enabled": has_active_code
             },
-            {"id": ACTION_RECONNECT, "label": "重新连接 iPhone", "enabled": true},
+            {"id": ACTION_RECONNECT, "label": lang.text("重新连接 iPhone", "Reconnect iPhone"), "enabled": true},
             {
                 "id": ACTION_TOGGLE_PAUSE,
-                "label": if paused { "恢复自动抓取" } else { "暂停自动抓取" },
+                "label": if paused { lang.text("恢复自动抓取", "Resume capture") } else { lang.text("暂停自动抓取", "Pause capture") },
                 "checked": paused,
                 "enabled": true
             }
@@ -231,11 +265,14 @@ pub fn menu_payload(has_active_code: bool, paused: bool) -> Value {
 }
 
 fn page_status(model: &PageModel) -> String {
+    let lang = model.language;
     if !model.ancs_granted {
-        return "未开启 ANCS 授权".to_string();
+        return lang
+            .text("未开启 ANCS 授权", "ANCS permission required")
+            .to_string();
     }
     if model.paused {
-        return "自动抓取已暂停".to_string();
+        return lang.text("自动抓取已暂停", "Capture paused").to_string();
     }
     if model.connected_address.is_some() {
         let name = model
@@ -244,31 +281,47 @@ fn page_status(model: &PageModel) -> String {
             .filter(|value| !value.is_empty())
             .or(model.connected_address.as_deref())
             .unwrap_or("iPhone");
-        return format!("已连接 · {}", sanitize_text(name, 40));
+        return format!(
+            "{} · {}",
+            lang.text("已连接", "Connected"),
+            sanitize_text(name, 40)
+        );
     }
     if model.connecting {
-        return "正在连接 iPhone…".to_string();
+        return lang
+            .text("正在连接 iPhone…", "Connecting to iPhone…")
+            .to_string();
     }
     if let Some(seconds) = model.waiting_retry_seconds {
-        return format!("等待重连（{seconds} 秒）");
+        return match lang {
+            Language::Chinese => format!("等待重连（{seconds} 秒）"),
+            Language::English => format!("Reconnecting in {seconds} s"),
+        };
     }
     if model.manual_address.is_some() || model.saved_address.is_some() {
-        return "等待连接已记住的 iPhone".to_string();
+        return lang
+            .text("等待连接已记住的 iPhone", "Waiting for the saved iPhone")
+            .to_string();
     }
-    "等待 iPhone 连接或选择设备".to_string()
+    lang.text(
+        "等待 iPhone 连接或选择设备",
+        "Wait for your iPhone or select a device",
+    )
+    .to_string()
 }
 
 fn bluetooth_row(model: &PageModel) -> Value {
+    let lang = model.language;
     if !model.bluetooth_on {
         return json!({
-            "title": "蓝牙未开启"
+            "title": lang.text("蓝牙未开启", "Bluetooth is off")
         });
     }
     match model.bluetooth_peripheral {
         Some(false) => json!({
-            "title": "蓝牙已开启 · 仅支持扫描连接"
+            "title": lang.text("蓝牙已开启 · 仅支持扫描连接", "Bluetooth is on · Scan to connect")
         }),
-        _ => json!({ "title": "蓝牙已开启" }),
+        _ => json!({ "title": lang.text("蓝牙已开启", "Bluetooth is on") }),
     }
 }
 
@@ -296,35 +349,37 @@ fn segmented_row(
 }
 
 fn connection_section(model: &PageModel) -> Value {
+    let lang = model.language;
     let mut rows: Vec<Value> = Vec::new();
     rows.push(json!({"title": page_status(model)}));
     rows.push(bluetooth_row(model));
     if let Some(address) = &model.connected_address {
         let name = model.connected_alias.as_deref().unwrap_or("iPhone");
         rows.push(json!({
-            "title": format!("当前连接 · {} ({})", sanitize_text(name, 32), address)
+            "title": format!("{} · {} ({})", lang.text("当前连接","Connected"), sanitize_text(name, 32), address)
         }));
     }
     rows.push(json!({
-        "title": "快捷操作",
+        "title": lang.text("快捷操作", "Quick actions"),
         "buttons": [
-            {"id": ACTION_RECONNECT, "label": "重新连接", "primary": true, "disabled": model.connecting},
-            {"id": ACTION_TOGGLE_PAUSE, "label": if model.paused { "恢复抓取" } else { "暂停抓取" }}
+            {"id": ACTION_RECONNECT, "label": lang.text("重新连接", "Reconnect"), "primary": true, "disabled": model.connecting},
+            {"id": ACTION_TOGGLE_PAUSE, "label": if model.paused { lang.text("恢复抓取", "Resume") } else { lang.text("暂停抓取", "Pause") }}
         ]
     }));
-    json!({"title": "连接状态", "rows": rows})
+    json!({"title": lang.text("连接状态", "Connection"), "rows": rows})
 }
 
 fn forwarding_section(model: &PageModel) -> Value {
+    let lang = model.language;
     json!({
-        "title": "转发模式",
+        "title": lang.text("转发模式", "Forwarding"),
         "rows": [
             segmented_row(
-                "转发信息模式",
+                lang.text("转发信息模式", "Notifications to forward"),
                 ACTION_MODE_OTP,
-                "仅验证码",
+                lang.text("仅验证码", "Codes only"),
                 ACTION_MODE_ALL,
-                "全部通知",
+                lang.text("全部通知", "All alerts"),
                 model.forward_all_notifications,
                 false,
             )
@@ -333,52 +388,60 @@ fn forwarding_section(model: &PageModel) -> Value {
 }
 
 fn otp_alerts_section(model: &PageModel) -> Value {
+    let lang = model.language;
     let duration_status = if model.display_seconds_invalid {
-        "请输入 1~60 的整数秒数".to_string()
+        lang.text(
+            "请输入 1~60 的整数秒数",
+            "Enter a whole number from 1 to 60",
+        )
+        .to_string()
     } else {
-        format!("当前显示时长：{} 秒", model.display_seconds)
+        match lang {
+            Language::Chinese => format!("当前显示时长：{} 秒", model.display_seconds),
+            Language::English => format!("Current duration: {} s", model.display_seconds),
+        }
     };
     json!({
-        "title": "验证码与提醒",
+        "title": lang.text("验证码与提醒", "Verification codes and alerts"),
         "rows": [
             segmented_row(
-                "自动复制验证码",
+                lang.text("自动复制验证码", "Copy codes automatically"),
                 ACTION_AUTO_COPY_ON,
-                "开启",
+                lang.text("开启", "On"),
                 ACTION_AUTO_COPY_OFF,
-                "关闭",
+                lang.text("关闭", "Off"),
                 !model.auto_copy,
                 false,
             ),
             segmented_row(
-                "发送 Windows 提示通知",
+                lang.text("发送 Windows 提示通知", "Show Windows notifications"),
                 ACTION_NOTIFY_ON,
-                "开启",
+                lang.text("开启", "On"),
                 ACTION_NOTIFY_OFF,
-                "关闭",
+                lang.text("关闭", "Off"),
                 !model.notify_on_otp,
                 false,
             ),
             segmented_row(
-                "在通知中隐藏验证码",
+                lang.text("在通知中隐藏验证码", "Hide codes in notifications"),
                 ACTION_MASK_ON,
-                "开启",
+                lang.text("开启", "On"),
                 ACTION_MASK_OFF,
-                "关闭",
+                lang.text("关闭", "Off"),
                 !model.mask_in_notify,
                 false,
             ),
             {
                 "kind": "input",
                 "id": FIELD_DISPLAY_SECONDS,
-                "title": "验证码卡片显示时长（1~60 秒）",
+                "title": lang.text("验证码卡片显示时长（1~60 秒）", "Show code for (1–60 seconds)"),
                 "value": sanitize_text(&model.display_seconds_input, 16)
             },
             {
                 "title": duration_status,
                 "buttons": [{
                     "id": ACTION_SAVE_DISPLAY_SECONDS,
-                    "label": "保存时长",
+                    "label": lang.text("保存时长", "Save duration"),
                     "primary": true
                 }]
             }
@@ -387,72 +450,79 @@ fn otp_alerts_section(model: &PageModel) -> Value {
 }
 
 fn device_management_section(model: &PageModel) -> Value {
+    let lang = model.language;
     let mut rows: Vec<Value> = Vec::new();
     if let Some(address) = &model.saved_address {
         let name = model
             .saved_alias
             .as_deref()
             .filter(|alias| !alias.trim().is_empty())
-            .unwrap_or("已记住的 iPhone");
+            .unwrap_or(lang.text("已记住的 iPhone", "Saved iPhone"));
         rows.push(json!({
-            "title": format!("已记住 · {} ({})", sanitize_text(name, 32), address),
+            "title": format!("{} · {} ({})", lang.text("已记住","Saved"), sanitize_text(name, 32), address),
             "buttons": [{
                 "id": ACTION_FORGET_DEVICE,
-                "label": "解绑当前 iPhone",
+                "label": lang.text("解绑当前 iPhone", "Forget"),
                 "disabled": model.connecting
             }]
         }));
     } else {
         rows.push(json!({
-            "title": "尚未记住 iPhone"
+            "title": lang.text("尚未记住 iPhone", "No saved iPhone")
         }));
     }
 
     rows.push(json!({
         "kind": "input",
         "id": FIELD_DEVICE_ADDRESS,
-        "title": "手动指定 iPhone 蓝牙地址",
+        "title": lang.text("手动指定 iPhone 蓝牙地址", "iPhone Bluetooth address"),
         "value": sanitize_text(&model.manual_address_input, 32)
     }));
 
     let address_action_title = if model.manual_invalid {
-        "蓝牙地址格式无效（需 AA:BB:CC:DD:EE:FF）".to_string()
+        lang.text(
+            "蓝牙地址格式无效（需 AA:BB:CC:DD:EE:FF）",
+            "Use AA:BB:CC:DD:EE:FF",
+        )
+        .to_string()
     } else if let Some(address) = &model.manual_address {
-        format!("当前指定 · {address}")
+        format!("{} · {address}", lang.text("当前指定", "Current address"))
     } else {
-        "保存手动蓝牙地址".to_string()
+        lang.text("保存手动蓝牙地址", "Manual Bluetooth address")
+            .to_string()
     };
 
     rows.push(json!({
         "title": address_action_title,
         "buttons": [
-            {"id": ACTION_SAVE_DEVICE_ADDRESS, "label": "保存地址", "primary": true},
-            {"id": ACTION_CLEAR_DEVICE_ADDRESS, "label": "清除地址"}
+            {"id": ACTION_SAVE_DEVICE_ADDRESS, "label": lang.text("保存地址", "Save"), "primary": true},
+            {"id": ACTION_CLEAR_DEVICE_ADDRESS, "label": lang.text("清除地址", "Clear")}
         ]
     }));
 
-    json!({"title": "设备管理", "rows": rows})
+    json!({"title": lang.text("设备管理", "Devices"), "rows": rows})
 }
 
 fn nearby_section(model: &PageModel) -> Value {
+    let lang = model.language;
     let mut rows: Vec<Value> = Vec::new();
     rows.push(json!({
-        "title": if model.scanning { "正在扫描附近的 Apple BLE 设备…" } else { "附近设备扫描已停止" },
+        "title": if model.scanning { lang.text("正在扫描附近的 Apple BLE 设备…", "Scanning for Apple devices…") } else { lang.text("附近设备扫描已停止", "Scan stopped") },
         "buttons": [{
             "id": ACTION_SCAN_REFRESH,
-            "label": if model.scanning { "重新扫描" } else { "开始扫描" },
+            "label": if model.scanning { lang.text("重新扫描", "Scan again") } else { lang.text("开始扫描", "Start scan") },
             "primary": !model.scanning,
             "disabled": model.connecting || model.paused
         }]
     }));
     if model.nearby.is_empty() {
         rows.push(json!({
-            "title": if model.scanning { "暂未发现 Apple 设备" } else { "暂无扫描结果" }
+            "title": if model.scanning { lang.text("暂未发现 Apple 设备", "No Apple devices found yet") } else { lang.text("暂无扫描结果", "No scan results") }
         }));
     } else {
         for device in model.nearby.iter().take(5) {
             let name = if device.name.trim().is_empty() {
-                "Apple BLE 设备".to_string()
+                lang.text("Apple BLE 设备", "Apple BLE device").to_string()
             } else {
                 sanitize_text(&device.name, 48)
             };
@@ -461,35 +531,39 @@ fn nearby_section(model: &PageModel) -> Value {
                 "title": format!("{} · {} · {} dBm", name, device.address, device.rssi),
                 "buttons": [{
                     "id": button_id,
-                    "label": "连接",
+                    "label": lang.text("连接", "Connect"),
                     "primary": true,
                     "disabled": model.connecting || model.paused
                 }]
             }));
         }
     }
-    json!({"title": "附近的 Apple BLE 设备", "rows": rows})
+    json!({"title": lang.text("附近的 Apple BLE 设备", "Nearby Apple Bluetooth devices"), "rows": rows})
 }
 
 fn history_section(model: &PageModel) -> Value {
+    let lang = model.language;
     let mut rows: Vec<Value> = Vec::new();
     if model.history.is_empty() {
         rows.push(json!({
-            "title": "暂无历史记录（仅存内存，退出自动清除）"
+            "title": lang.text("暂无历史记录（仅存内存，退出自动清除）", "No history yet. History stays in memory and clears when you quit.")
         }));
     } else {
         rows.push(json!({
-            "title": format!("最近 {} 条记录（仅存内存）", model.history.len()),
+            "title": match lang {
+                Language::Chinese => format!("最近 {} 条记录（仅存内存）", model.history.len()),
+                Language::English => format!("Recent entries in memory: {}", model.history.len()),
+            },
             "buttons": [{
                 "id": ACTION_CLEAR_HISTORY,
-                "label": "清空记录"
+                "label": lang.text("清空记录", "Clear history")
             }]
         }));
         for entry in model.history.iter().take(20) {
             let line = sanitize_text(&format!("{} · {}", entry.time, entry.summary), 90);
             let mut button = json!({
                 "id": history_copy_action_id(entry.id),
-                "label": "复制"
+                "label": lang.text("复制", "Copy")
             });
             if entry.is_otp {
                 button["primary"] = json!(true);
@@ -500,10 +574,22 @@ fn history_section(model: &PageModel) -> Value {
             }));
         }
     }
-    json!({"title": "历史记录", "rows": rows})
+    json!({"title": lang.text("历史记录", "History"), "rows": rows})
 }
 
-fn steps_section() -> Value {
+fn steps_section(lang: Language) -> Value {
+    if lang == Language::English {
+        return json!({
+            "title": "First connection",
+            "rows": [
+                {"title": "1. Turn on Bluetooth on both devices and keep them close together."},
+                {"title": "2. Select Connect above, or use LightBlue to write 01 to this characteristic:"},
+                {"title": BIND_CHARACTERISTIC_UUID},
+                {"title": "3. On your iPhone, turn on Share System Notifications for this PC."},
+                {"title": "   Allow notification previews in Settings → Notifications."}
+            ]
+        });
+    }
     json!({
         "title": "首次连接步骤",
         "rows": [
@@ -521,6 +607,7 @@ fn steps_section() -> Value {
 }
 
 pub fn page_payload(model: &PageModel) -> Value {
+    let lang = model.language;
     let mut sections: Vec<Value> = Vec::new();
     if model.ancs_granted {
         sections.push(connection_section(model));
@@ -529,20 +616,20 @@ pub fn page_payload(model: &PageModel) -> Value {
         sections.push(history_section(model));
         sections.push(device_management_section(model));
         sections.push(nearby_section(model));
-        sections.push(steps_section());
+        sections.push(steps_section(lang));
     } else {
         sections.push(json!({
-            "title": "需要 ANCS 授权",
+            "title": lang.text("需要 ANCS 授权", "ANCS permission required"),
             "rows": [
                 {
-                    "title": "请前往「设置 → 插件」开启「读取 iPhone 通知（ANCS）」授权"
+                    "title": lang.text("请前往「设置 → 插件」开启「读取 iPhone 通知（ANCS）」授权", "Enable Read iPhone notifications (ANCS) in Settings → Plugins.")
                 }
             ]
         }));
         sections.push(forwarding_section(model));
         sections.push(otp_alerts_section(model));
         sections.push(history_section(model));
-        sections.push(steps_section());
+        sections.push(steps_section(lang));
     }
 
     json!({
@@ -551,7 +638,7 @@ pub fn page_payload(model: &PageModel) -> Value {
         "icon": "phone",
         "message": sanitize_text(&model.feedback, 512),
         "sections": sections,
-        "footer": {"id": ACTION_TEST_OTP, "label": "测试验证码"}
+        "footer": {"id": ACTION_TEST_OTP, "label": lang.text("测试验证码", "Test code")}
     })
 }
 
@@ -649,8 +736,49 @@ mod tests {
     }
 
     #[test]
+    fn english_page_uses_the_same_controls_with_and_without_permission() {
+        for granted in [false, true] {
+            let mut model = PageModel {
+                language: Language::English,
+                ancs_granted: granted,
+                scanning: true,
+                display_seconds_invalid: true,
+                ..PageModel::default()
+            };
+            let en = page_payload(&model);
+            validate_page_like_host(&en);
+            assert!(!en.to_string().chars().any(|c| ('一'..='鿿').contains(&c)));
+            assert_eq!(en["footer"]["label"], "Test code");
+            assert_eq!(
+                en["sections"][0]["title"],
+                if granted {
+                    "Connection"
+                } else {
+                    "ANCS permission required"
+                }
+            );
+            model.language = Language::Chinese;
+            let zh = page_payload(&model);
+            let controls = |page: &Value| {
+                page["sections"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .flat_map(|s| s["rows"].as_array().unwrap())
+                    .flat_map(|row| {
+                        std::iter::once(row).chain(row["buttons"].as_array().into_iter().flatten())
+                    })
+                    .filter_map(|item| item.get("id").cloned())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(controls(&en), controls(&zh));
+        }
+    }
+
+    #[test]
     fn otp_bar_has_stable_contract_and_fits_host_limit() {
         let bar = otp_bar_payload(
+            Language::Chinese,
             "492013",
             true,
             "一个很长很长很长很长很长很长很长很长的发送方",
@@ -672,7 +800,7 @@ mod tests {
 
     #[test]
     fn not_copied_bar_uses_the_short_contract() {
-        let bar = otp_bar_payload("492013", false, "【招商银行】");
+        let bar = otp_bar_payload(Language::Chinese, "492013", false, "【招商银行】");
         let text = bar["text"].as_str().unwrap();
         assert_eq!(text, "验证码 492013 · 【招商银行】");
         assert!(!text.contains("已复制"));
@@ -680,21 +808,21 @@ mod tests {
 
     #[test]
     fn permission_and_paused_bars_warn() {
-        let permission = permission_bar_payload();
+        let permission = permission_bar_payload(Language::Chinese);
         assert_eq!(permission["tone"], "warn");
         assert!(permission["text"].as_str().unwrap().contains("设置 → 插件"));
         assert!(permission["text"]
             .as_str()
             .unwrap()
             .contains("读取 iPhone 通知（ANCS）"));
-        let paused = paused_bar_payload();
+        let paused = paused_bar_payload(Language::Chinese);
         assert_eq!(paused["tone"], "warn");
         assert_eq!(paused["actions"][0]["id"], "toggle_pause");
     }
 
     #[test]
     fn menu_has_three_tray_items_with_enabled_and_checked_state() {
-        let menu = menu_payload(false, true);
+        let menu = menu_payload(Language::Chinese, false, true);
         let tray = menu["tray"].as_array().unwrap();
         assert_eq!(tray.len(), 3);
         assert_eq!(tray[0]["id"], "copy_last");
@@ -702,7 +830,7 @@ mod tests {
         assert_eq!(tray[1]["id"], "reconnect");
         assert_eq!(tray[2]["id"], "toggle_pause");
         assert_eq!(tray[2]["checked"], true);
-        let menu = menu_payload(true, false);
+        let menu = menu_payload(Language::Chinese, true, false);
         assert_eq!(menu["tray"][0]["enabled"], true);
         assert_eq!(menu["tray"][2]["checked"], false);
     }

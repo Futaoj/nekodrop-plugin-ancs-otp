@@ -1066,12 +1066,14 @@ pub fn extract_otp(notification: &AncsNotification, sms_only: bool) -> Option<Ot
 ///
 /// Both forms keep the full code, fit within 80 characters, and only mention
 /// "已复制" when the clipboard write actually succeeded.
-pub fn format_otp_bar(code: &str, copied: bool, sender: &str) -> String {
+pub fn format_otp_bar(lang: crate::ui::Language, code: &str, copied: bool, sender: &str) -> String {
     const LIMIT: usize = 80;
+    let label = lang.text("验证码", "Code");
     let prefix = if copied {
-        format!("验证码 {code} · 已复制 · ")
+        let status = lang.text("已复制", "Copied");
+        format!("{label} {code} · {status} · ")
     } else {
-        format!("验证码 {code} · ")
+        format!("{label} {code} · ")
     };
     let sender = sanitize_display(sender, 80);
     let mut out = prefix;
@@ -1771,17 +1773,23 @@ mod tests {
     #[test]
     fn formatting_keeps_full_code_and_respects_eighty_characters() {
         let sender = "一个非常非常非常非常非常非常非常非常非常非常长的发送方名称";
-        let copied = format_otp_bar("123456", true, sender);
+        let copied = format_otp_bar(crate::ui::Language::Chinese, "123456", true, sender);
         assert!(copied.chars().count() <= 80);
         assert!(copied.contains("123456"));
         assert!(copied.contains("已复制"));
-        let not_copied = format_otp_bar("123456", false, "GitHub");
+        let not_copied = format_otp_bar(crate::ui::Language::Chinese, "123456", false, "GitHub");
         assert_eq!(not_copied, "验证码 123456 · GitHub");
     }
 
     #[test]
     fn formatting_with_empty_sender_has_no_dangling_separator() {
-        assert_eq!(format_otp_bar("123456", false, ""), "验证码 123456");
-        assert_eq!(format_otp_bar("123456", true, ""), "验证码 123456 · 已复制");
+        assert_eq!(
+            format_otp_bar(crate::ui::Language::Chinese, "123456", false, ""),
+            "验证码 123456"
+        );
+        assert_eq!(
+            format_otp_bar(crate::ui::Language::Chinese, "123456", true, ""),
+            "验证码 123456 · 已复制"
+        );
     }
 }
