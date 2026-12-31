@@ -7,6 +7,7 @@ mod ancs;
 mod bridge;
 mod otp;
 mod ui;
+use ui::Language;
 
 use ancs::{
     encode_get_notification_attributes, AncsNotification, DataSourceAssembler, DataSourceProgress,
@@ -96,7 +97,8 @@ impl Settings {
             .filter(|value| value.is_finite())
             .map(|value| value.round() as i64)
             .unwrap_or(defaults.display_seconds as i64)
-            .clamp(MIN_DISPLAY_SECONDS as i64, MAX_DISPLAY_SECONDS as i64) as u64;
+            .clamp(MIN_DISPLAY_SECONDS as i64, MAX_DISPLAY_SECONDS as i64)
+            as u64;
         Self {
             forward_mode: ForwardMode::parse(values.get("forwardMode").and_then(Value::as_str)),
             auto_copy: values
@@ -281,50 +283,70 @@ fn decode_hex(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-fn compose_notification_title(sender: &str) -> String {
-    let prefix = "iPhone 验证码 · ";
+fn compose_notification_title(lang: Language, sender: &str) -> String {
+    let prefix = lang.text("iPhone 验证码 · ", "iPhone code · ");
     let sender = ui::sanitize_text(sender, 64usize.saturating_sub(prefix.chars().count()));
     if sender.is_empty() {
-        "iPhone 验证码".to_string()
+        lang.text("iPhone 验证码", "iPhone code").to_string()
     } else {
         format!("{prefix}{sender}")
     }
 }
 
-fn compose_notification_body(code: &str, copied: bool, auto_copy: bool, masked: bool) -> String {
+fn compose_notification_body(
+    lang: Language,
+    code: &str,
+    copied: bool,
+    auto_copy: bool,
+    masked: bool,
+) -> String {
     if masked {
         if copied {
-            "验证码已复制到剪贴板".to_string()
+            lang.text("验证码已复制到剪贴板", "Code copied to clipboard")
+                .to_string()
         } else {
-            "验证码已生成，请打开 nekodrop 查看".to_string()
+            lang.text(
+                "验证码已生成，请打开 nekodrop 查看",
+                "Open nekodrop to see your code",
+            )
+            .to_string()
         }
     } else if copied {
-        format!("{code}（已自动复制到剪贴板）")
+        format!(
+            "{code}{}",
+            lang.text("（已自动复制到剪贴板）", " (copied to clipboard)")
+        )
     } else if auto_copy {
-        format!("{code}（剪贴板不可用，请打开 nekodrop 查看）")
+        format!(
+            "{code}{}",
+            lang.text(
+                "（剪贴板不可用，请打开 nekodrop 查看）",
+                " (clipboard unavailable, open nekodrop to view)"
+            )
+        )
     } else {
         code.to_string()
     }
 }
 
-fn friendly_app_name(app_id: &str) -> String {
+fn friendly_app_name(lang: Language, app_id: &str) -> String {
     let trimmed = app_id.trim();
     match trimmed {
-        "com.apple.MobileSMS" => "信息".to_string(),
-        "com.apple.mobilemail" => "邮件".to_string(),
+        "com.apple.MobileSMS" => lang.text("信息", "Messages").to_string(),
+        "com.apple.mobilemail" => lang.text("邮件", "Mail").to_string(),
         "com.google.Gmail" => "Gmail".to_string(),
         "com.microsoft.Office.Outlook" => "Outlook".to_string(),
-        "com.tencent.xin" => "微信".to_string(),
+        "com.tencent.xin" => lang.text("微信", "WeChat").to_string(),
         "com.tencent.mqq" => "QQ".to_string(),
-        "com.tencent.qqmail" => "QQ邮箱".to_string(),
-        "com.netease.mailmaster" => "网易邮箱".to_string(),
-        "com.laiwang.DingTalk" => "钉钉".to_string(),
-        "com.ss.iphone.lark" | "com.bytedance.ee.lark" => "飞书".to_string(),
+        "com.tencent.qqmail" => lang.text("QQ邮箱", "QQ Mail").to_string(),
+        "com.netease.mailmaster" => lang.text("网易邮箱", "NetEase Mail").to_string(),
+        "com.laiwang.DingTalk" => lang.text("钉钉", "DingTalk").to_string(),
+        "com.ss.iphone.lark" | "com.bytedance.ee.lark" => lang.text("飞书", "Lark").to_string(),
         "ph.telegra.Telegraph" => "Telegram".to_string(),
         "net.whatsapp.WhatsApp" => "WhatsApp".to_string(),
-        "com.apple.mobilephone" => "电话".to_string(),
-        "com.apple.mobilecal" => "日历".to_string(),
-        "com.apple.reminders" => "提醒事项".to_string(),
+        "com.apple.mobilephone" => lang.text("电话", "Phone").to_string(),
+        "com.apple.mobilecal" => lang.text("日历", "Calendar").to_string(),
+        "com.apple.reminders" => lang.text("提醒事项", "Reminders").to_string(),
         _ => {
             let short = trimmed
                 .rsplit('.')
@@ -336,8 +358,11 @@ fn friendly_app_name(app_id: &str) -> String {
     }
 }
 
-fn compose_general_notification(notification: &AncsNotification) -> (String, String) {
-    let app = friendly_app_name(&notification.app_id);
+fn compose_general_notification(
+    lang: Language,
+    notification: &AncsNotification,
+) -> (String, String) {
+    let app = friendly_app_name(lang, &notification.app_id);
     let raw_title = ui::sanitize_text(&notification.title, 48);
     let title = if !raw_title.is_empty() && !app.is_empty() && !raw_title.eq_ignore_ascii_case(&app)
     {
@@ -347,7 +372,7 @@ fn compose_general_notification(notification: &AncsNotification) -> (String, Str
     } else if !app.is_empty() {
         ui::sanitize_text(&app, 64)
     } else {
-        "iPhone 通知".to_string()
+        lang.text("iPhone 通知", "iPhone notification").to_string()
     };
 
     let subtitle = ui::sanitize_text(&notification.subtitle, 120);
@@ -359,7 +384,7 @@ fn compose_general_notification(notification: &AncsNotification) -> (String, Str
     } else if !subtitle.is_empty() {
         subtitle
     } else {
-        "收到一条新通知".to_string()
+        lang.text("收到一条新通知", "New notification").to_string()
     };
 
     (title, body)
@@ -483,6 +508,7 @@ enum Phase {
 }
 
 struct Engine {
+    language: Language,
     client: HostClient,
     data_folder: Option<PathBuf>,
     settings: Settings,
@@ -541,6 +567,7 @@ impl Engine {
             client,
             data_folder,
             settings: Settings::default(),
+            language: Language::default(),
             configured: false,
             ancs_granted: false,
             paused: false,
@@ -678,7 +705,13 @@ impl Engine {
         {
             self.active = None;
             self.log("ancs: active otp expired");
-            self.feedback = "验证码已过期并已从内存清除".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "验证码已过期并已从内存清除",
+                    "Code expired and cleared from memory",
+                )
+                .to_string();
             self.refresh_bar();
             self.refresh_menu();
             self.refresh_page(false);
@@ -735,6 +768,18 @@ impl Engine {
     fn handle_message(&mut self, message: &Value) {
         match message.get("do").and_then(Value::as_str) {
             Some("config") => self.handle_config(message),
+            Some("locale") if self.configured => {
+                if let Some(code) = message["locale"].as_str() {
+                    let next = Language::from_locale(Some(code));
+                    if next != self.language {
+                        self.language = next;
+                        self.feedback.clear();
+                        self.refresh_bar();
+                        self.refresh_menu();
+                        self.refresh_page(true);
+                    }
+                }
+            }
             Some("ui_action") => self.handle_ui_action(message),
             Some("ble") => self.handle_ble(message),
             Some("ble_stopped") => self.handle_ble_stopped(message),
@@ -754,6 +799,7 @@ impl Engine {
             self.log("ancs: duplicate config ignored");
             return;
         }
+        self.language = Language::from_locale(message["locale"].as_str());
         self.settings = load_stored_settings(self.data_folder.as_deref())
             .unwrap_or_else(|| Settings::from_values(&message["values"]));
         self.display_seconds_input = self.settings.display_seconds.to_string();
@@ -769,7 +815,13 @@ impl Engine {
         self.log(&format!("ancs: configured (granted={})", self.ancs_granted));
 
         if !self.ancs_granted {
-            self.feedback = "等待开启「读取 iPhone 通知（ANCS）」授权".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "等待开启「读取 iPhone 通知（ANCS）」授权",
+                    "Waiting for ANCS permission",
+                )
+                .to_string();
             self.refresh_bar();
             self.refresh_menu();
             self.refresh_page(true);
@@ -778,7 +830,10 @@ impl Engine {
 
         self.query_bluetooth_info();
         self.choose_initial_target();
-        self.feedback = "正在初始化蓝牙…".to_string();
+        self.feedback = self
+            .language
+            .text("正在初始化蓝牙…", "Starting Bluetooth…")
+            .to_string();
         self.refresh_menu();
         self.refresh_page(true);
 
@@ -789,7 +844,13 @@ impl Engine {
             self.connect_to_target(target);
         } else {
             self.start_scan();
-            self.feedback = "正在扫描附近的 Apple BLE 设备…".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "正在扫描附近的 Apple BLE 设备…",
+                    "Scanning for Apple devices…",
+                )
+                .to_string();
             self.refresh_bar();
             self.refresh_page(true);
         }
@@ -1278,16 +1339,30 @@ impl Engine {
             expires_at,
         });
         self.push_history(
-            format!("验证码 {} · {}", matched.code, matched.sender),
+            format!(
+                "{} {} · {}",
+                self.language.text("验证码", "Code"),
+                matched.code,
+                matched.sender
+            ),
             matched.code.clone(),
             true,
         );
         self.feedback = if copied {
-            "验证码已复制到剪贴板".to_string()
+            self.language
+                .text("验证码已复制到剪贴板", "Code copied to clipboard")
+                .to_string()
         } else if auto_copy {
-            "剪贴板权限不可用，可在状态栏点击复制".to_string()
+            self.language
+                .text(
+                    "剪贴板权限不可用，可在状态栏点击复制",
+                    "Clipboard unavailable. Select Copy in the status bar.",
+                )
+                .to_string()
         } else {
-            "已识别验证码，未自动复制".to_string()
+            self.language
+                .text("已识别验证码，未自动复制", "Code found. Auto-copy is off.")
+                .to_string()
         };
         self.refresh_menu();
         self.refresh_bar();
@@ -1326,13 +1401,19 @@ impl Engine {
         if !self.settings.notify_on_otp || !self.notify_available {
             return;
         }
-        let title = compose_notification_title(sender);
-        let body = compose_notification_body(code, copied, auto_copy, self.settings.mask_in_notify);
+        let title = compose_notification_title(self.language, sender);
+        let body = compose_notification_body(
+            self.language,
+            code,
+            copied,
+            auto_copy,
+            self.settings.mask_in_notify,
+        );
         self.send_or_queue_notice(title, body, "ancs: notification shown", true);
     }
 
     fn forward_general_notification(&mut self, notification: &AncsNotification) {
-        let (title, body) = compose_general_notification(notification);
+        let (title, body) = compose_general_notification(self.language, notification);
         self.push_history(format!("{title} · {body}"), body.clone(), false);
         self.refresh_page(true);
         if !self.notify_available {
@@ -1498,7 +1579,10 @@ impl Engine {
         self.drop_connection(true);
         self.stop_scan();
         self.phase = Phase::Connecting;
-        self.feedback = "正在连接 iPhone…".to_string();
+        self.feedback = self
+            .language
+            .text("正在连接 iPhone…", "Connecting to iPhone…")
+            .to_string();
         self.log("ancs: connecting");
         self.refresh_page(true);
 
@@ -1562,7 +1646,13 @@ impl Engine {
         self.retry_at = None;
         self.scan_retry_at = None;
         self.scan_backoff = 0;
-        self.feedback = "ANCS 已连接，等待 iPhone 新通知".to_string();
+        self.feedback = self
+            .language
+            .text(
+                "ANCS 已连接，等待 iPhone 新通知",
+                "Connected. Waiting for notifications.",
+            )
+            .to_string();
         self.log(&format!("ancs: connected (mtu={mtu})"));
         self.log("ancs: subscribed (data-source, notification-source)");
         self.remember_device(&address, &alias);
@@ -1641,7 +1731,13 @@ impl Engine {
         {
             self.address_type_attempt = (self.address_type_attempt + 1) % 3;
         }
-        self.feedback = "连接失败，将按退避时间自动重试；也可点「重新连接」".to_string();
+        self.feedback = self
+            .language
+            .text(
+                "连接失败，将按退避时间自动重试；也可点「重新连接」",
+                "Connection failed. Retrying automatically.",
+            )
+            .to_string();
         self.schedule_connect_retry();
         if !self.paused {
             self.start_scan();
@@ -1742,9 +1838,13 @@ impl Engine {
         };
         self.persist_settings();
         self.feedback = if all {
-            "已切换为：全部通知".to_string()
+            self.language
+                .text("已切换为：全部通知", "Forwarding all notifications")
+                .to_string()
         } else {
-            "已切换为：仅验证码".to_string()
+            self.language
+                .text("已切换为：仅验证码", "Forwarding verification codes only")
+                .to_string()
         };
         self.log(if all {
             "ancs: forward mode set to all_notifications"
@@ -1758,9 +1858,13 @@ impl Engine {
         self.settings.auto_copy = next;
         self.persist_settings();
         self.feedback = if next {
-            "已开启：自动复制验证码".to_string()
+            self.language
+                .text("已开启：自动复制验证码", "Auto-copy on")
+                .to_string()
         } else {
-            "已关闭：自动复制验证码".to_string()
+            self.language
+                .text("已关闭：自动复制验证码", "Auto-copy off")
+                .to_string()
         };
         self.refresh_page(true);
     }
@@ -1769,9 +1873,13 @@ impl Engine {
         self.settings.notify_on_otp = next;
         self.persist_settings();
         self.feedback = if next {
-            "已开启：发送 Windows 提示通知".to_string()
+            self.language
+                .text("已开启：发送 Windows 提示通知", "Windows notifications on")
+                .to_string()
         } else {
-            "已关闭：发送 Windows 提示通知".to_string()
+            self.language
+                .text("已关闭：发送 Windows 提示通知", "Windows notifications off")
+                .to_string()
         };
         self.refresh_page(true);
     }
@@ -1780,9 +1888,19 @@ impl Engine {
         self.settings.mask_in_notify = next;
         self.persist_settings();
         self.feedback = if next {
-            "已开启：在通知中隐藏验证码".to_string()
+            self.language
+                .text(
+                    "已开启：在通知中隐藏验证码",
+                    "Codes hidden in notifications",
+                )
+                .to_string()
         } else {
-            "已关闭：在通知中隐藏验证码".to_string()
+            self.language
+                .text(
+                    "已关闭：在通知中隐藏验证码",
+                    "Codes visible in notifications",
+                )
+                .to_string()
         };
         self.refresh_page(true);
     }
@@ -1798,7 +1916,13 @@ impl Engine {
         let Some(seconds) = parse_display_seconds(&raw) else {
             self.display_seconds_input = ui::sanitize_text(&raw, 16);
             self.display_seconds_invalid = true;
-            self.feedback = "请输入 1~60 的整数秒数".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "请输入 1~60 的整数秒数",
+                    "Enter a whole number from 1 to 60",
+                )
+                .to_string();
             self.refresh_page(true);
             return;
         };
@@ -1806,7 +1930,10 @@ impl Engine {
         self.display_seconds_input = seconds.to_string();
         self.display_seconds_invalid = false;
         self.persist_settings();
-        self.feedback = format!("验证码卡片显示时长已设为 {seconds} 秒");
+        self.feedback = match self.language {
+            Language::Chinese => format!("验证码卡片显示时长已设为 {seconds} 秒"),
+            Language::English => format!("Code display set to {seconds} s"),
+        };
         self.refresh_page(true);
     }
 
@@ -1826,7 +1953,13 @@ impl Engine {
             self.settings.device_address = raw;
             self.config_device_invalid = true;
             self.config_device_address = None;
-            self.feedback = "蓝牙地址格式无效，请使用 AA:BB:CC:DD:EE:FF".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "蓝牙地址格式无效，请使用 AA:BB:CC:DD:EE:FF",
+                    "Invalid address. Use AA:BB:CC:DD:EE:FF.",
+                )
+                .to_string();
             self.refresh_page(true);
             return;
         };
@@ -1834,7 +1967,11 @@ impl Engine {
         self.ignore_config_address = false;
         self.sync_manual_device_address();
         self.persist_settings();
-        self.feedback = format!("已保存蓝牙地址 {normalized}");
+        self.feedback = format!(
+            "{} {normalized}",
+            self.language
+                .text("已保存蓝牙地址", "Bluetooth address saved")
+        );
         if self.ancs_granted && !self.paused {
             self.target = Some(BleTarget {
                 address: normalized,
@@ -1857,13 +1994,22 @@ impl Engine {
         self.ignore_config_address = false;
         self.sync_manual_device_address();
         self.persist_settings();
-        self.feedback = "已清除手动指定的蓝牙地址".to_string();
+        self.feedback = self
+            .language
+            .text(
+                "已清除手动指定的蓝牙地址",
+                "Manual Bluetooth address cleared",
+            )
+            .to_string();
         self.refresh_page(true);
     }
 
     fn clear_history(&mut self) {
         self.history.clear();
-        self.feedback = "已清空历史记录".to_string();
+        self.feedback = self
+            .language
+            .text("已清空历史记录", "History cleared")
+            .to_string();
         self.log("ancs: history cleared");
         self.refresh_page(true);
     }
@@ -1878,22 +2024,35 @@ impl Engine {
             .find(|entry| entry.id == id)
             .map(|entry| (entry.copy_text.clone(), entry.is_otp))
         else {
-            self.feedback = "该条历史记录已不存在".to_string();
+            self.feedback = self
+                .language
+                .text("该条历史记录已不存在", "History entry no longer available")
+                .to_string();
             self.refresh_page(true);
             return;
         };
         if self.write_clipboard(&copy_text) {
             self.feedback = if is_otp {
-                "已复制历史验证码".to_string()
+                self.language
+                    .text("已复制历史验证码", "Code copied from history")
+                    .to_string()
             } else {
-                "已复制历史通知内容".to_string()
+                self.language
+                    .text("已复制历史通知内容", "Notification copied from history")
+                    .to_string()
             };
             self.log(&format!(
                 "ancs: history item copied (len={})",
                 copy_text.chars().count()
             ));
         } else {
-            self.feedback = "复制失败：剪贴板权限不可用".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "复制失败：剪贴板权限不可用",
+                    "Copy failed. Clipboard unavailable.",
+                )
+                .to_string();
         }
         self.refresh_page(true);
     }
@@ -1905,7 +2064,13 @@ impl Engine {
             .is_some_and(|active| Instant::now() >= active.expires_at);
         if expired {
             self.active = None;
-            self.feedback = "验证码已过期并已从内存清除".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "验证码已过期并已从内存清除",
+                    "Code expired and cleared from memory",
+                )
+                .to_string();
             self.log("ancs: active otp expired");
             self.refresh_bar();
             self.refresh_menu();
@@ -1916,7 +2081,10 @@ impl Engine {
 
     fn copy_active(&mut self) {
         let Some(code) = self.active.as_ref().map(|active| active.code.clone()) else {
-            self.feedback = "没有可复制的有效验证码".to_string();
+            self.feedback = self
+                .language
+                .text("没有可复制的有效验证码", "No current code to copy")
+                .to_string();
             self.refresh_menu();
             self.refresh_page(true);
             self.refresh_bar();
@@ -1926,9 +2094,18 @@ impl Engine {
             if let Some(active) = self.active.as_mut() {
                 active.copied = true;
             }
-            self.feedback = "验证码已复制到剪贴板".to_string();
+            self.feedback = self
+                .language
+                .text("验证码已复制到剪贴板", "Code copied to clipboard")
+                .to_string();
         } else {
-            self.feedback = "复制失败：剪贴板权限不可用".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "复制失败：剪贴板权限不可用",
+                    "Copy failed. Clipboard unavailable.",
+                )
+                .to_string();
         }
         self.refresh_bar();
         self.refresh_menu();
@@ -1939,7 +2116,10 @@ impl Engine {
         let had_active = self.active.take().is_some();
         if had_active {
             self.log("ancs: active otp dismissed");
-            self.feedback = "已关闭验证码提示".to_string();
+            self.feedback = self
+                .language
+                .text("已关闭验证码提示", "Code dismissed")
+                .to_string();
         }
         self.refresh_bar();
         self.refresh_menu();
@@ -1955,7 +2135,10 @@ impl Engine {
             self.retry_at = None;
             self.scan_retry_at = None;
             self.stop_scan();
-            self.feedback = "已暂停自动抓取".to_string();
+            self.feedback = self
+                .language
+                .text("已暂停自动抓取", "Capture paused")
+                .to_string();
             self.log("ancs: paused");
         } else {
             self.scan_backoff = 0;
@@ -1971,7 +2154,10 @@ impl Engine {
             if self.server_id.is_none() && self.bluetooth_peripheral != Some(false) {
                 self.server_retry_at = Some(Instant::now());
             }
-            self.feedback = "已恢复自动抓取".to_string();
+            self.feedback = self
+                .language
+                .text("已恢复自动抓取", "Capture resumed")
+                .to_string();
             self.log("ancs: resumed");
         }
         self.refresh_bar();
@@ -1981,7 +2167,13 @@ impl Engine {
 
     fn reconnect(&mut self) {
         if !self.ancs_granted {
-            self.feedback = "请先开启「读取 iPhone 通知（ANCS）」授权".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "请先开启「读取 iPhone 通知（ANCS）」授权",
+                    "Allow iPhone notifications (ANCS) first",
+                )
+                .to_string();
             self.refresh_page(true);
             return;
         }
@@ -1997,11 +2189,20 @@ impl Engine {
             self.start_gatt_server();
         }
         if let Some(target) = self.target.clone() {
-            self.feedback = "正在重新连接 iPhone…".to_string();
+            self.feedback = self
+                .language
+                .text("正在重新连接 iPhone…", "Reconnecting to iPhone…")
+                .to_string();
             self.connect_to_target(target);
         } else {
             self.scan_backoff = 0;
-            self.feedback = "未找到已记住的 iPhone，正在扫描附近设备".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "未找到已记住的 iPhone，正在扫描附近设备",
+                    "No saved iPhone found. Scanning nearby…",
+                )
+                .to_string();
             self.start_scan();
             self.refresh_page(true);
         }
@@ -2012,14 +2213,26 @@ impl Engine {
             return;
         }
         if self.paused {
-            self.feedback = "已暂停自动抓取，请恢复后再扫描".to_string();
+            self.feedback = self
+                .language
+                .text(
+                    "已暂停自动抓取，请恢复后再扫描",
+                    "Resume capture before scanning",
+                )
+                .to_string();
             self.refresh_page(true);
             return;
         }
         self.scan_backoff = 0;
         self.stop_scan();
         self.nearby.clear();
-        self.feedback = "正在扫描附近的 Apple BLE 设备…".to_string();
+        self.feedback = self
+            .language
+            .text(
+                "正在扫描附近的 Apple BLE 设备…",
+                "Scanning for Apple devices…",
+            )
+            .to_string();
         self.start_scan();
         self.refresh_page(true);
     }
@@ -2037,9 +2250,13 @@ impl Engine {
         self.retry_backoff = 0;
         self.address_type_attempt = 0;
         self.drop_connection(true);
-        self.feedback =
-            "已解绑当前 iPhone 并清除记忆；若设置中仍填写 deviceAddress，下次启动会再次使用"
-                .to_string();
+        self.feedback = self
+            .language
+            .text(
+                "已解绑当前 iPhone 并清除记忆；若设置中仍填写 deviceAddress，下次启动会再次使用",
+                "iPhone forgotten. A configured address still applies on restart.",
+            )
+            .to_string();
         self.log("ancs: device forgotten");
         if !self.paused {
             self.scan_backoff = 0;
@@ -2053,7 +2270,10 @@ impl Engine {
     fn test_otp(&mut self) {
         let matched = OtpMatch {
             code: "123456".to_string(),
-            sender: "NekoDrop 测试".to_string(),
+            sender: self
+                .language
+                .text("NekoDrop 测试", "NekoDrop test")
+                .to_string(),
             app_id: SMS_APP_ID.to_string(),
         };
         self.log("ancs: test otp triggered (len=6)");
@@ -2086,11 +2306,11 @@ impl Engine {
             return;
         }
         let payload = if let Some(active) = &self.active {
-            ui::otp_bar_payload(&active.code, active.copied, &active.sender)
+            ui::otp_bar_payload(self.language, &active.code, active.copied, &active.sender)
         } else if !self.ancs_granted {
-            ui::permission_bar_payload()
+            ui::permission_bar_payload(self.language)
         } else if self.paused {
-            ui::paused_bar_payload()
+            ui::paused_bar_payload(self.language)
         } else {
             ui::hidden_bar_payload()
         };
@@ -2127,7 +2347,7 @@ impl Engine {
             .active
             .as_ref()
             .is_some_and(|active| Instant::now() < active.expires_at);
-        let payload = ui::menu_payload(has_active, self.paused);
+        let payload = ui::menu_payload(self.language, has_active, self.paused);
         let cache_key = payload.to_string();
         if self.menu_sent.as_deref() == Some(cache_key.as_str()) {
             return;
@@ -2193,6 +2413,7 @@ impl Engine {
             })
             .collect();
         ui::PageModel {
+            language: self.language,
             ancs_granted: self.ancs_granted,
             paused: self.paused,
             forward_all_notifications: self.settings.forward_mode == ForwardMode::AllNotifications,
@@ -2416,6 +2637,28 @@ mod tests {
     }
 
     #[test]
+    fn host_locale_updates_the_page_without_changing_permissions() {
+        let mut engine = Engine::new(HostClient::new(io::sink(), io::sink()), None);
+        engine.bar_available = false;
+        engine.menu_available = false;
+        engine.page_available = false;
+        engine
+            .handle_message(&json!({"do":"config","values":{},"locale":"en","ancsGranted":false}));
+        let page = |e: &Engine| ui::page_payload(&e.page_model(Instant::now()));
+        assert_eq!(page(&engine)["message"], "Waiting for ANCS permission");
+        engine.handle_message(&json!({"do":"locale","locale":"zh-Hant"}));
+        assert_eq!(page(&engine)["sections"][0]["title"], "需要 ANCS 授权");
+        engine.handle_message(&json!({"do":"locale","locale":"fr"}));
+        assert_eq!(
+            page(&engine)["sections"][0]["title"],
+            "ANCS permission required"
+        );
+        assert!(!engine.ancs_granted);
+        assert_eq!(Language::from_locale(None), Language::Chinese);
+        assert_eq!(Language::from_locale(Some("zh")), Language::Chinese);
+    }
+
+    #[test]
     fn mac_normalization_accepts_common_separators_and_rejects_junk() {
         assert_eq!(
             normalize_mac("aa:bb:cc:dd:ee:ff").as_deref(),
@@ -2503,7 +2746,7 @@ mod tests {
             message: "晚上一起吃饭吗？".into(),
         };
         assert_eq!(
-            compose_general_notification(&wechat),
+            compose_general_notification(Language::Chinese, &wechat),
             ("微信 · 张三".to_string(), "晚上一起吃饭吗？".to_string())
         );
 
@@ -2515,7 +2758,7 @@ mod tests {
             message: "test".into(),
         };
         assert_eq!(
-            compose_general_notification(&lark),
+            compose_general_notification(Language::Chinese, &lark),
             ("飞书 · Futaoj".to_string(), "test".to_string())
         );
 
@@ -2527,7 +2770,7 @@ mod tests {
             message: "Your pull request was merged.".into(),
         };
         assert_eq!(
-            compose_general_notification(&mail),
+            compose_general_notification(Language::Chinese, &mail),
             (
                 "Gmail · GitHub".to_string(),
                 "PR Merged · Your pull request was merged.".to_string()
@@ -2542,7 +2785,7 @@ mod tests {
             message: String::new(),
         };
         assert_eq!(
-            compose_general_notification(&same_title),
+            compose_general_notification(Language::Chinese, &same_title),
             ("Gmail".to_string(), "收到一条新通知".to_string())
         );
 
@@ -2553,32 +2796,37 @@ mod tests {
             subtitle: String::new(),
             message: "正".repeat(300),
         };
-        let (title, body) = compose_general_notification(&long_msg);
+        let (title, body) = compose_general_notification(Language::Chinese, &long_msg);
         assert!(title.chars().count() <= 64);
         assert!(body.chars().count() <= 256);
     }
 
     #[test]
     fn notification_title_and_body_follow_privacy_contract() {
-        let title = compose_notification_title("【招商银行】");
+        for copied in [true, false] {
+            let body = compose_notification_body(Language::English, "492013", copied, true, true);
+            assert!(!body.contains("492013"));
+            assert_eq!(body.contains("copied"), copied);
+        }
+        let title = compose_notification_title(Language::Chinese, "【招商银行】");
         assert_eq!(title, "iPhone 验证码 · 【招商银行】");
         assert!(title.chars().count() <= 64);
-        let long = compose_notification_title(&"长".repeat(100));
+        let long = compose_notification_title(Language::Chinese, &"长".repeat(100));
         assert!(long.chars().count() <= 64);
 
         assert_eq!(
-            compose_notification_body("492013", true, true, false),
+            compose_notification_body(Language::Chinese, "492013", true, true, false),
             "492013（已自动复制到剪贴板）"
         );
         assert_eq!(
-            compose_notification_body("492013", true, true, true),
+            compose_notification_body(Language::Chinese, "492013", true, true, true),
             "验证码已复制到剪贴板"
         );
-        let masked = compose_notification_body("492013", false, false, true);
+        let masked = compose_notification_body(Language::Chinese, "492013", false, false, true);
         assert!(!masked.contains("492013"));
         assert!(!masked.contains("已复制"));
         assert_eq!(
-            compose_notification_body("492013", false, false, false),
+            compose_notification_body(Language::Chinese, "492013", false, false, false),
             "492013"
         );
     }
